@@ -1,9 +1,10 @@
 // Ayarlar — sahip girişi, kitap tanıma seçenekleri, API adresi
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { KeyRound, LogOut, ScanText, ServerCog, ShieldCheck } from 'lucide-react';
+import { CircleAlert, CircleCheck, KeyRound, LogOut, RefreshCw, ScanText, ServerCog, ShieldCheck } from 'lucide-react';
 import type { AppConfig } from '../services/config';
 import { DEFAULT_API_BASE } from '../services/config';
+import type { RecognizeStatus } from '../services/db';
 import { Modal, Spinner, errorMessage } from './ui';
 
 interface SettingsModalProps {
@@ -14,13 +15,40 @@ interface SettingsModalProps {
   onSave: (config: AppConfig) => void;
   onLogin: (password: string) => Promise<void>;
   onLogout: () => void;
+  checkKey: () => Promise<RecognizeStatus>;
 }
 
-export function SettingsModal({ open, config, canEdit, onClose, onSave, onLogin, onLogout }: SettingsModalProps) {
+const KEY_TEXT: Record<RecognizeStatus['status'], string> = {
+  ok: 'Claude anahtarı çalışıyor',
+  missing: 'ANTHROPIC_API_KEY sunucuda tanımlı değil — kapak okuma OCR ile yapılıyor',
+  invalid: 'Claude anahtarı geçersiz veya süresi dolmuş — yeni anahtar (Expires: Never) oluşturup Cloudflare’de güncelleyin',
+  error: 'Claude anahtarı doğrulanamadı',
+};
+
+export function SettingsModal({ open, config, canEdit, onClose, onSave, onLogin, onLogout, checkKey }: SettingsModalProps) {
   const [draft, setDraft] = useState(config);
   const [password, setPassword] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [keyStatus, setKeyStatus] = useState<RecognizeStatus | null>(null);
+  const [keyBusy, setKeyBusy] = useState(false);
+
+  const runKeyCheck = async () => {
+    setKeyBusy(true);
+    try {
+      setKeyStatus(await checkKey());
+    } catch (error) {
+      setKeyStatus({ status: 'error', detail: errorMessage(error) });
+    } finally {
+      setKeyBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (open && canEdit) void runKeyCheck();
+    if (!open) setKeyStatus(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, canEdit]);
 
   useEffect(() => {
     if (open) {
@@ -124,6 +152,28 @@ export function SettingsModal({ open, config, canEdit, onClose, onSave, onLogin,
             Sunucuda <code className="font-mono text-ink">ANTHROPIC_API_KEY</code> (kapak okuma) ve <code className="font-mono text-ink">GOOGLE_BOOKS_API_KEY</code> (sayfa/yıl) tanımlı olmalı
             (Cloudflare → Worker → Settings → Variables and Secrets). Anahtarlar tarayıcıya gönderilmez.
           </p>
+          {canEdit && (
+            <div
+              className={`flex items-start gap-2 rounded-xl border p-3.5 text-sm ${
+                keyStatus?.status === 'ok' ? 'border-read/40 bg-read/5' : keyStatus ? 'border-danger/40 bg-danger/5' : 'border-line bg-white'
+              }`}
+            >
+              {keyBusy || !keyStatus ? (
+                <Spinner size={16} />
+              ) : keyStatus.status === 'ok' ? (
+                <CircleCheck size={16} className="mt-0.5 shrink-0 text-read" />
+              ) : (
+                <CircleAlert size={16} className="mt-0.5 shrink-0 text-danger" />
+              )}
+              <p className="flex-1 leading-snug">
+                {keyBusy || !keyStatus ? 'Claude anahtarı kontrol ediliyor…' : KEY_TEXT[keyStatus.status]}
+                {keyStatus?.detail && !keyBusy ? <span className="text-muted"> ({keyStatus.detail})</span> : null}
+              </p>
+              <button type="button" className="text-muted hover:text-ink" onClick={() => void runKeyCheck()} disabled={keyBusy} aria-label="Yeniden kontrol et">
+                <RefreshCw size={15} />
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Gelişmiş */}

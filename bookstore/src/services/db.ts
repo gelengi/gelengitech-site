@@ -13,6 +13,11 @@ export class ApiRequestError extends Error {
   }
 }
 
+export interface RecognizeStatus {
+  status: 'ok' | 'missing' | 'invalid' | 'error';
+  detail?: string;
+}
+
 export interface DbClient {
   listBooks(): Promise<Book[]>;
   createBook(input: BookInput): Promise<Book>;
@@ -25,6 +30,8 @@ export interface DbClient {
   lookup(query: string): Promise<GoogleVolumeInfo[]>;
   /** Kapak fotoğrafını sunucudaki Claude Haiku ile okur (yalnızca sahip) */
   recognize(image: string): Promise<CoverReading>;
+  /** Sunucudaki Anthropic anahtarının durumu (yalnızca sahip) */
+  recognizeStatus(): Promise<RecognizeStatus>;
   coverUrl(book: Book): string;
 }
 
@@ -79,6 +86,7 @@ export function createDbClient(apiBase: string, getToken: () => string): DbClien
     login: (password) => request<LoginResponse>('/auth/login', { method: 'POST', body: JSON.stringify({ password }) }),
     checkSession: async () => (await request<{ authenticated: boolean }>('/auth/me')).authenticated,
     recognize: (image) => request<CoverReading>('/recognize', { method: 'POST', body: JSON.stringify({ image }) }),
+    recognizeStatus: () => request<RecognizeStatus>('/recognize/status'),
     lookup: async (query) => (await request<{ items: GoogleVolumeInfo[] }>(`/lookup?q=${encodeURIComponent(query)}`)).items,
     coverUrl: (book) => (book.imageUrl ? `${origin}${book.imageUrl}` : ''),
   };

@@ -425,6 +425,23 @@ interface CoverReading {
   confidence: 'high' | 'medium' | 'low';
 }
 
+type KeyStatus = 'ok' | 'missing' | 'invalid' | 'error';
+
+/** Anthropic anahtarını token harcamadan doğrular (GET /v1/models) */
+async function anthropicKeyStatus(env: Env): Promise<{ status: KeyStatus; detail?: string }> {
+  if (!env.ANTHROPIC_API_KEY) return { status: 'missing' };
+  try {
+    const response = await fetch('https://api.anthropic.com/v1/models?limit=1', {
+      headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+    });
+    if (response.ok) return { status: 'ok' };
+    if (response.status === 401 || response.status === 403) return { status: 'invalid' };
+    return { status: 'error', detail: `HTTP ${response.status}` };
+  } catch {
+    return { status: 'error', detail: 'Anthropic API’ye ulaşılamadı' };
+  }
+}
+
 async function recognizeCover(env: Env, image: unknown): Promise<CoverReading> {
   if (!env.ANTHROPIC_API_KEY) throw new HttpError(503, 'Kapak tanıma kapalı — sunucuda ANTHROPIC_API_KEY tanımlı değil');
   const match = typeof image === 'string' ? /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(image) : null;
@@ -460,6 +477,9 @@ async function recognizeCover(env: Env, image: unknown): Promise<CoverReading> {
       detail = ((await response.json()) as { error?: { message?: string } }).error?.message ?? '';
     } catch {
       // gövde JSON değil
+    }
+    if (response.status === 401 || response.status === 403) {
+      throw new HttpError(503, 'Anthropic API anahtarı geçersiz veya süresi dolmuş — Console’da yeni anahtar oluşturup Cloudflare’de ANTHROPIC_API_KEY’i güncelleyin');
     }
     throw new HttpError(502, `Claude API yanıt vermedi (${response.status})${detail ? `: ${detail.slice(0, 200)}` : ''}`);
   }
@@ -521,6 +541,12 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   if (segments[0] === 'lookup' && segments.length === 1 && method === 'GET') {
     await requireAuth(request, env);
     return json(await googleBooksLookup(env, new URL(request.url).searchParams.get('q') ?? ''));
+  }
+
+  // GET /recognize/status — Anthropic anahtarı geçerli mi (yalnızca sahip; token harcamaz)
+  if (segments[0] === 'recognize' && segments[1] === 'status' && segments.length === 2 && method === 'GET') {
+    await requireAuth(request, env);
+    return json(await anthropicKeyStatus(env));
   }
 
   // POST /recognize {image: dataURL} — kapak fotoğrafından başlık/yazar/yayınevi (Claude Haiku; yalnızca sahip)
