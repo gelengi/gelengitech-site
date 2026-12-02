@@ -73,6 +73,7 @@ Kök: `https://gelengitech.com/bookstore/api`. Tipler `src/types.ts` içinde. CO
 | GET | `/auth/me` | (token) | `{authenticated}` |
 | GET | `/lookup?q=…` | ✓ | Google Books araması (vekil; `GOOGLE_BOOKS_API_KEY` sunucuda). `{items: volumeInfo[]}` |
 | POST | `/recognize` | ✓ | Kapak fotoğrafını (`{image: dataURL}`) Claude Haiku ile okur → `{title, author, publisher, …, confidence}` (`ANTHROPIC_API_KEY` sunucuda) |
+| GET | `/recognize/status` | ✓ | Sunucudaki Anthropic anahtarını token harcamadan doğrular → `{status: ok \| missing \| invalid \| error}` (Ayarlar'da gösterilir) |
 | GET | `/books` | – | Tüm kitaplar (`Book[]`) |
 | GET | `/books/:id` | – | Tek kitap |
 | GET | `/books/:id/cover?v=…` | – | Kapak görseli (uzun süreli önbellek) |
@@ -120,3 +121,7 @@ Aynı React kodu Capacitor ile iOS uygulamasına paketlenir; uygulama `https://g
 - Xcode projesi: `ios/App` (Swift Package Manager; CocoaPods gerekmez)
 - İkon ve açılış ekranı kaynakları: `assets/` → `npx @capacitor/assets generate --ios`
 - Mac'te: `npm install` ardından `npm run ios` (mobil derleme + `cap sync ios` + Xcode'u açar). Web kodu değişince `npm run ios:sync` ve Xcode'da ▶.
+
+### Anthropic API anahtarı
+
+`ANTHROPIC_API_KEY` Console'da (platform.claude.com → API keys) **Expires: Never** seçilerek oluşturulmalı; süreli anahtar dolunca kapak okuma 401 ile durur ve OCR'a düşer. Anahtar Cloudflare'de Worker → Settings → Variables and Secrets altında **Secret** olarak tutulur. Durum Ayarlar → Kitap Tanıma bölümünde görünür.

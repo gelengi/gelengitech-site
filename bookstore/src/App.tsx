@@ -482,7 +482,7 @@ export default function App() {
         onCancel={() => setToDelete(null)}
       />
 
-      <SettingsModal open={settingsOpen} config={config} canEdit={canEdit} onClose={() => setSettingsOpen(false)} onSave={updateConfig} onLogin={login} onLogout={() => logout('Çıkış yapıldı')} />
+      <SettingsModal open={settingsOpen} config={config} canEdit={canEdit} onClose={() => setSettingsOpen(false)} onSave={updateConfig} onLogin={login} onLogout={() => logout('Çıkış yapıldı')} checkKey={db.recognizeStatus} />
     </div>
   );
 }
