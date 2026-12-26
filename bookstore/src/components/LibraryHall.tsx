@@ -13,6 +13,9 @@ import { Spinner } from './ui';
 
 const ARRANGEMENT_LABELS: Record<Arrangement, string> = { genre: 'Tür', author: 'Yazar', status: 'Durum' };
 
+/** Sahne kodunu indirir; App, kitap listesini beklemeden çağırır ki ikisi aynı anda gelsin */
+export const loadHall = () => import('../library3d/scene');
+
 interface LibraryHallProps {
   books: readonly Book[];
   /** null: arama/filtre yok */
@@ -66,10 +69,11 @@ export function LibraryHall(props: LibraryHallProps) {
     void (async () => {
       try {
         const [{ LibraryHall: Scene }, { HALL_THEMES }] = await Promise.all([
-          import('../library3d/scene'),
+          loadHall(),
           import('../library3d/themes'),
           // Sırt yazıları canvas'a çizildiği için yazı tipleri önce hazır olmalı
           document.fonts.load("600 20px 'Playfair Display Variable'", 'Kğşİı').catch(() => []),
+          document.fonts.load("italic 500 20px 'Playfair Display Variable'", 'Kğşİı').catch(() => []),
           document.fonts.load("500 20px 'Inter Variable'", 'Kğşİı').catch(() => []),
         ]);
         const canvas = canvasRef.current;

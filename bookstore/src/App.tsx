@@ -11,7 +11,7 @@ import { Sidebar } from './components/Sidebar';
 import { BookCard } from './components/BookCard';
 import { LibraryView, SHELF_THEMES, type ShelfThemeId } from './components/LibraryView';
 import { ListView } from './components/ListView';
-import { LibraryHall } from './components/LibraryHall';
+import { LibraryHall, loadHall } from './components/LibraryHall';
 import { BookDetailModal } from './components/BookDetailModal';
 import { BulkBar } from './components/BulkBar';
 import { ConfirmDialog, Modal, errorMessage, useToast } from './components/ui';
@@ -140,6 +140,10 @@ export default function App() {
     const stored = readJsonStorage<string>(PREF_KEYS.viewMode, 'library');
     return VIEW_MODES.find((mode) => mode === stored) ?? 'library';
   });
+  useEffect(() => {
+    if (viewMode === 'library') loadHall().catch(() => undefined);
+  }, [viewMode]);
+
   // WebGL açılamayan cihazlarda 3B kitaplığın yerini düz raf alır
   const [flatShelf, setFlatShelf] = useState(false);
   const [shelfTheme, setShelfTheme] = useState<ShelfThemeId>(() => {
