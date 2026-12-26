@@ -1,6 +1,6 @@
 # Kitaplığım — gelengitech.com/bookstore
 
-Kişisel kütüphane kataloğu. Ön kapak fotoğrafından kitap bilgilerini otomatik çıkarır (yapay zekâ servisi olmadan). Grid, 3B ahşap raf (4 tema) ve Excel'e aktarılabilen özet liste görünümleri vardır. Ziyaretçiler kitaplığı görüntüler; ekleme ve düzenleme yalnızca sahip girişiyle yapılır.
+Kişisel kütüphane kataloğu. Ön kapak fotoğrafından kitap bilgilerini otomatik çıkarır (yapay zekâ servisi olmadan). Gezilebilen 3B kitaplık (4 tema), kapak ızgarası ve Excel'e aktarılabilen özet liste görünümleri vardır. Ziyaretçiler kitaplığı görüntüler; ekleme ve düzenleme yalnızca sahip girişiyle yapılır.
 
 ## Mimari
 
@@ -17,6 +17,10 @@ gelengitech.com (Cloudflare Worker, wrangler.jsonc)
   2. Yazar/yayınevi önce kitaplıktaki adlarla eşleştirilir; kalan büyük puntolu kelimeler başlık tahmini olur (`src/lib/coverText.ts`)
   3. Tahminle Google Books (Worker vekili `/api/lookup`, anahtar sunucuda) ve Open Library'de aranır; kapakla en iyi uyuşan sonuç seçilir, yoksa tahmin forma yazılır
   4. Başlık/yazar ile çevrimiçi arama ve elle düzenleme her zaman mümkün
+- **3B kitaplık (`src/library3d/`):** three.js ile çizilir ve yalnızca Kitaplık görünümü açılınca indirilir. `layout.ts` kitapları raflara dizer (tür/yazar/durum), `textures.ts` sırtları ve ahşabı canvas ile üretir, `scene.ts` kamera, seçim ve animasyonu yönetir. Hareket yokken kare çizilmez. WebGL yoksa `LibraryView` (düz raf) devreye girer.
+- **Küçük kapaklar:** `/cover?...&size=thumb` ilk istekte Cloudflare Images bağlantısıyla (`IMAGES`) 360 px WebP üretir ve D1 `thumbs` tablosuna yazar; kota dolarsa özgün kapak döner.
+- **Gizlilik:** `notes`, `readingNote`, `purchaseDate`, `purchasePlace` yalnızca sahip oturumunda döner.
+- **Giriş koruması:** Aynı IP'den 15 dakikada en fazla 8 deneme (`login_attempts`).
 - **Yetki:** Okuma uçları herkese açık. Yazma uçları `Authorization: Bearer <token>` ister. Token, `ADMIN_PASSWORD` ile giriş yapınca 30 gün geçerli HMAC imzalı olarak verilir.
 - **Görseller:** İstemcide en fazla 800×1200 px ve JPEG 0.7 kalitesine sıkıştırılır (~100–250 KB).
 
@@ -74,9 +78,9 @@ Kök: `https://gelengitech.com/bookstore/api`. Tipler `src/types.ts` içinde. CO
 | GET | `/lookup?q=…` | ✓ | Google Books araması (vekil; `GOOGLE_BOOKS_API_KEY` sunucuda). `{items: volumeInfo[]}` |
 | POST | `/recognize` | ✓ | Kapak fotoğrafını (`{image: dataURL}`) Claude Haiku ile okur → `{title, author, publisher, …, confidence}` (`ANTHROPIC_API_KEY` sunucuda) |
 | GET | `/recognize/status` | ✓ | Sunucudaki Anthropic anahtarını token harcamadan doğrular → `{status: ok \| missing \| invalid \| error}` (Ayarlar'da gösterilir) |
-| GET | `/books` | – | Tüm kitaplar (`Book[]`) |
+| GET | `/books` | – | Tüm kitaplar (`Book[]`), `ETag` ile; değişmediyse 304 |
 | GET | `/books/:id` | – | Tek kitap |
-| GET | `/books/:id/cover?v=…` | – | Kapak görseli (uzun süreli önbellek) |
+| GET | `/books/:id/cover?v=…` | – | Kapak görseli (uzun süreli önbellek); `&size=thumb` küçük hali |
 | POST | `/books` `BookInput` | ✓ | Kitap ekle. `image`: data URL, `coverUrl`: Google Books/Open Library kapağı |
 | PUT | `/books/:id` `Partial<BookInput>` | ✓ | Kısmi güncelleme. `image: null` kapağı kaldırır |
 | PATCH | `/books/status` `{ids, status}` | ✓ | Toplu durum güncelleme |
@@ -99,7 +103,7 @@ bookstore/
 │   │   ├── bookLookup.ts    Kapak OCR → eşleştirme → Google Books/Open Library
 │   │   └── image.ts         Canvas sıkıştırma
 │   ├── lib/                 filtreler, tür eşlemesi, Excel/ZIP dışa aktarma
-│   └── components/          Header, Sidebar, BookCard, LibraryView, ListView,
+│   └── components/          Header, Sidebar, BookCard, LibraryHall, LibraryView, ListView,
 │                            UploadModal, BulkUploadModal, SettingsModal, BookDetailModal, BulkBar
 └── public/manifest.webmanifest  Ana ekrana eklenebilir (PWA temeli)
 ```
@@ -125,3 +129,7 @@ Aynı React kodu Capacitor ile iOS uygulamasına paketlenir; uygulama `https://g
 ### Anthropic API anahtarı
 
 `ANTHROPIC_API_KEY` Console'da (platform.claude.com → API keys) **Expires: Never** seçilerek oluşturulmalı; süreli anahtar dolunca kapak okuma 401 ile durur ve OCR'a düşer. Anahtar Cloudflare'de Worker → Settings → Variables and Secrets altında **Secret** olarak tutulur. Durum Ayarlar → Kitap Tanıma bölümünde görünür.
+
+### Dal önizlemesi
+
+`main` dışındaki dallar `https://<dal>-gelengitech-site.ozerhan.workers.dev/bookstore/` adresinde yayınlanır ve boş bir veritabanı kullanır. Adrese `?canli` eklenince gerçek kitap listesi gösterilir.

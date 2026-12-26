@@ -564,7 +564,7 @@ export class LibraryHall {
     for (let i = 0; i < layout.caseCount; i++) {
       const cx = caseCenter(i);
       const arm = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, 0.2), new THREE.MeshStandardMaterial({ color: theme.metal, metalness: 0.6, roughness: 0.3 }));
-      arm.position.set(cx, top + 0.13, depth / 2 + 0.02);
+      arm.position.set(cx, top + 0.14, depth / 2 + 0.01);
       const tube = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.34, 4, 12), new THREE.MeshStandardMaterial({ color: theme.metal, metalness: 0.6, roughness: 0.3 }));
       tube.rotation.z = Math.PI / 2;
       tube.position.set(cx, top + 0.13, depth / 2 + 0.12);

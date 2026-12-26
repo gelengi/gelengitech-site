@@ -3,7 +3,7 @@
 
 import type { Book } from '../types';
 import { trCollator, sortByAuthorTitle } from '../lib/filters';
-import { hashString } from '../components/BookCover';
+import { hashString } from '../lib/hash';
 
 export type Arrangement = 'genre' | 'author' | 'status';
 
@@ -27,7 +27,6 @@ export const CASE = {
 const EDGE = 0.02;
 const DISPLAY_SLOT = 0.225;
 const GROUP_GAP = 0.05;
-const SMALL_GROUP = 12;
 
 export interface Placement {
   book: Book;
@@ -167,15 +166,33 @@ export function buildLayout(books: readonly Book[], arrangement: Arrangement): L
     });
   };
 
+  /** Raf doldu: sağdaki sergi yerlerine sıradaki kapaklı kitapları koyar, sonra alt rafa geçer */
+  const fillDisplayAndAdvance = (queue: Book[]) => {
+    if (displayEnd()) {
+      for (let slot = 0; slot < 2; slot++) {
+        const at = queue.findIndex((item) => item.imageUrl);
+        const shown = at >= 0 ? queue.splice(at, 1)[0] : undefined;
+        if (!shown) break;
+        const hash = hashString(`${shown.id}-${shown.title}`);
+        place(shown, hash, bookSize(shown, hash), {
+          faceOut: true,
+          x: left() + CASE.inner - EDGE - DISPLAY_SLOT * (1.5 - slot),
+          z: CASE.depth / 2 - 0.07,
+        });
+      }
+    }
+    nextRow();
+  };
+
   for (const group of groups) {
-    if (group.books.length >= SMALL_GROUP && rowCount > 0) nextRow();
-    else if (rowCount > 0) {
+    const queue = [...group.books];
+    const firstIndex = placements.length;
+    // Bölümler arasında küçük bir boşluk bırakılır; raflar yarım kalmasın diye aynı rafta sürerler
+    if (rowCount > 0) {
       cursor += GROUP_GAP;
-      if (cursor + 0.3 > limit()) nextRow();
+      if (cursor + 0.2 > limit()) fillDisplayAndAdvance(queue);
     }
     let labelled = false;
-    const firstIndex = placements.length;
-    const queue = [...group.books];
     while (queue.length > 0) {
       const book = queue[0];
       if (!book) break;
@@ -200,21 +217,7 @@ export function buildLayout(books: readonly Book[], arrangement: Arrangement): L
         continue;
       }
       if (cursor + size.thickness > limit()) {
-        // Raf doldu: sağdaki sergi yerlerine sıradaki kapaklı kitapları koy
-        if (displayEnd()) {
-          for (let slot = 0; slot < 2; slot++) {
-            const at = queue.findIndex((item) => item.imageUrl);
-            const shown = at >= 0 ? queue.splice(at, 1)[0] : undefined;
-            if (!shown) break;
-            const shownHash = hashString(`${shown.id}-${shown.title}`);
-            place(shown, shownHash, bookSize(shown, shownHash), {
-              faceOut: true,
-              x: left() + CASE.inner - EDGE - DISPLAY_SLOT * (1.5 - slot),
-              z: CASE.depth / 2 - 0.07,
-            });
-          }
-        }
-        nextRow();
+        fillDisplayAndAdvance(queue);
         labelled = false;
         continue;
       }
@@ -226,7 +229,7 @@ export function buildLayout(books: readonly Book[], arrangement: Arrangement): L
     }
     // Bölümün son kitabı, yanında boşluk varsa hafifçe yaslanır
     const tail = placements[placements.length - 1];
-    if (tail && !tail.faceOut && group.books.length > 3 && cursor + 0.07 < limit()) {
+    if (tail && !tail.faceOut && rowCount > 4 && cursor + 0.07 < limit()) {
       const angle = 0.16;
       const start = tail.x - tail.thickness / 2;
       const width = tail.height * Math.sin(angle) + tail.thickness * Math.cos(angle);

@@ -294,7 +294,7 @@ export function LibraryHall(props: LibraryHallProps) {
                 <ArrowLeft size={18} />
               </button>
               <div className="min-w-0 flex-1">
-                <div ref={railRef} className="scrollbar-none flex gap-1.5 overflow-x-auto py-1" role="group" aria-label="Bölümler">
+                <div ref={railRef} className="scrollbar-none relative flex gap-1.5 overflow-x-auto py-1" role="group" aria-label="Bölümler">
                   {sections.map((item) => (
                     <button
                       key={item.key}

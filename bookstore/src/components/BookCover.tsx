@@ -1,15 +1,6 @@
 import { useState } from 'react';
 import type { Book } from '../types';
-
-/** Metinden kararlı bir sayı üretir (renk/yükseklik seçimi için) */
-export function hashString(value: string): number {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
+import { hashString } from '../lib/hash';
 
 const PLACEHOLDER_TONES = [
   ['#3e2f25', '#6b5444'],

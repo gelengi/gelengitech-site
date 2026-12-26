@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Library, X } from 'lucide-react';
 import type { Book } from '../types';
 import { sortByAuthorTitle } from '../lib/filters';
-import { hashString } from './BookCover';
+import { hashString } from '../lib/hash';
 import { lockScroll } from './ui';
 
 export type ShelfThemeId = 'classic' | 'modern' | 'minimal' | 'royal';
