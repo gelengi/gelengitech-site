@@ -5,9 +5,9 @@
   Strict-Transport-Security: max-age=31536000
   Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=(), usb=()
 
-# Kitaplığım: betik yalnızca bu siteden çalışır. jsDelivr, yedek OCR'ın (tesseract.js) indirdiği motor ve dil verisi içindir
+# Kitaplığım: betik yalnızca bu siteden çalışır (ve Cloudflare'in ziyaret ölçümünden). jsDelivr, yedek OCR'ın (tesseract.js) indirdiği motor ve dil verisi içindir
 /bookstore/*
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://gelengitech.com https://books.google.com https://*.googleusercontent.com https://covers.openlibrary.org https://*.archive.org; font-src 'self'; connect-src 'self' blob: data: https://gelengitech.com https://cdn.jsdelivr.net https://openlibrary.org; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://static.cloudflareinsights.com blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://gelengitech.com https://books.google.com https://*.googleusercontent.com https://covers.openlibrary.org https://*.archive.org; font-src 'self'; connect-src 'self' blob: data: https://gelengitech.com https://cdn.jsdelivr.net https://openlibrary.org https://cloudflareinsights.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 
 # Dosya adında içerik özeti var: değişince adı da değişir
 /bookstore/assets/*
