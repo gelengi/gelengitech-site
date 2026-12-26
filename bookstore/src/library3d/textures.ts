@@ -125,6 +125,14 @@ export function lightWashTexture(color: string): THREE.CanvasTexture {
   glow.addColorStop(1, `rgba(${rgb},0)`);
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, 256, 256);
+  // Yan kenarlarda sıfıra iner; komşu dolapların ışığı dikiş izi bırakmadan birleşir
+  const sides = ctx.createLinearGradient(0, 0, 256, 0);
+  sides.addColorStop(0, 'rgba(0,0,0,0)');
+  sides.addColorStop(0.5, 'rgba(0,0,0,1)');
+  sides.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.fillStyle = sides;
+  ctx.fillRect(0, 0, 256, 256);
   return toTexture(canvas);
 }
 

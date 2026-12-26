@@ -385,7 +385,9 @@ export default function App() {
 
       {hallReady ? (
         <main className="flex min-h-0 flex-1 flex-col">
-          <div className="border-b border-line px-4 py-2 sm:px-6">{toolbar}</div>
+          <div className="border-b border-line">
+            <div className="mx-auto max-w-[1600px] px-4 py-2 sm:px-6">{toolbar}</div>
+          </div>
           <div className="min-h-0 flex-1">
             <LibraryHall
               books={books}

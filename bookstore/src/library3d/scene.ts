@@ -2,6 +2,7 @@
 // Hareket yokken kare çizilmez, dolap dokuları yalnızca kameraya yakınken bellekte tutulur.
 
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Book } from '../types';
 import { CASE, buildLayout, caseCenter, neighbour, rowFloor, type Arrangement, type LibraryLayout, type Placement } from './layout';
@@ -25,7 +26,7 @@ import {
 
 const FOV = 38;
 const TAN = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
-const EYE = 1.0;
+const EYE = 1.07;
 const HERO_MS = 950;
 const IDLE_MS = 5000;
 const BLOOM_ORDER = 10;
@@ -94,6 +95,10 @@ function bookGeometry(w: number, h: number, d: number, rect: UvRect, cover: THRE
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return geometry;
+}
+
+function cushion(w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry {
+  return new RoundedBoxGeometry(w, h, d, 4, Math.min(w, h, d) * 0.42).translate(x, y, z);
 }
 
 function box(w: number, h: number, d: number, x: number, y: number, z: number, scale = 1.6): THREE.BufferGeometry {
@@ -168,6 +173,7 @@ export class LibraryHall {
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.loader.setCrossOrigin('anonymous');
     this.veil = new THREE.Mesh(new THREE.PlaneGeometry(8, 8), new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0, depthWrite: false, fog: false }));
+    this.veil.renderOrder = BLOOM_ORDER * 2;
     this.veil.visible = false;
     this.camera.add(this.veil);
     this.scene.add(this.camera, this.headlight, this.room, this.shelves);
@@ -435,7 +441,7 @@ export class LibraryHall {
     const sign = labelTexture('Kitaplığım', theme, { height: 180, font: `italic 500 120px ${SERIF}`, plate: false });
     const signHeight = 0.3;
     const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(signHeight * sign.aspect, signHeight), new THREE.MeshBasicMaterial({ map: sign.texture, transparent: true }));
-    signMesh.position.set(0, CASE.top + 0.37, -CASE.depth / 2);
+    signMesh.position.set(0, CASE.top + 0.35, -CASE.depth / 2);
     this.room.add(signMesh);
 
     this.buildFurniture();
@@ -464,10 +470,11 @@ export class LibraryHall {
     const nook = new THREE.Group();
     const cloth = new THREE.MeshStandardMaterial({ color: theme.rug, roughness: 0.9 });
     const seat = mergeGeometries([
-      box(0.62, 0.2, 0.6, 0, 0.32, 0),
-      box(0.62, 0.62, 0.14, 0, 0.62, -0.27),
-      box(0.13, 0.36, 0.62, -0.36, 0.38, 0),
-      box(0.13, 0.36, 0.62, 0.36, 0.38, 0),
+      cushion(0.6, 0.15, 0.6, 0, 0.29, 0),
+      cushion(0.57, 0.15, 0.55, 0, 0.42, 0.03),
+      cushion(0.7, 0.72, 0.17, 0, 0.68, -0.28),
+      cushion(0.15, 0.4, 0.66, -0.36, 0.4, 0),
+      cushion(0.15, 0.4, 0.66, 0.36, 0.4, 0),
     ]);
     if (seat) nook.add(new THREE.Mesh(seat, cloth));
     const legs = mergeGeometries([box(0.05, 0.2, 0.05, -0.34, 0.1, 0.24), box(0.05, 0.2, 0.05, 0.34, 0.1, 0.24), box(0.05, 0.2, 0.05, -0.34, 0.1, -0.24), box(0.05, 0.2, 0.05, 0.34, 0.1, -0.24)]);
@@ -565,7 +572,7 @@ export class LibraryHall {
       const glow = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.008, 0.016), bulb);
       glow.position.set(cx, top + 0.111, depth / 2 + 0.122);
       const wash = new THREE.MeshBasicMaterial({ map: washMap, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
-      const washMesh = new THREE.Mesh(new THREE.PlaneGeometry(pitch * 1.25, top * 0.95), wash);
+      const washMesh = new THREE.Mesh(new THREE.PlaneGeometry(pitch * 1.9, top * 0.95), wash);
       washMesh.position.set(cx, top * 0.6, depth / 2 + 0.03);
       washMesh.renderOrder = BLOOM_ORDER;
       this.shelves.add(arm, tube, glow, washMesh);
@@ -582,7 +589,7 @@ export class LibraryHall {
     }
     for (const label of layout.labels) {
       const { texture, aspect } = labelTexture(label.text, theme, { height: 64, font: `600 34px ${SANS}`, plate: true, maxWidth: 700 });
-      const h = 0.022;
+      const h = 0.025;
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(h * aspect, h), new THREE.MeshStandardMaterial({ map: texture, transparent: true, roughness: 0.5 }));
       mesh.position.set(label.x + (h * aspect) / 2, rowFloor(label.row) - board / 2, depth / 2 + 0.002);
       this.shelves.add(mesh);
@@ -678,7 +685,9 @@ export class LibraryHall {
         texture?.dispose();
         return;
       }
-      material.map = texture ?? toTexture(plainCoverCanvas(placement, this.theme));
+      material.map = material.emissiveMap = texture ?? toTexture(plainCoverCanvas(placement, this.theme));
+      material.emissive.set('#ffffff');
+      material.emissiveIntensity = node.dim ? 0 : 0.22;
       material.color.set(node.dim ? '#4a433e' : '#ffffff');
       material.needsUpdate = true;
       this.wake();
@@ -718,6 +727,7 @@ export class LibraryHall {
         if (cover) {
           const material = cover.mesh.material as THREE.MeshStandardMaterial;
           material.color.set(material.map ? (dim ? '#4a433e' : '#ffffff') : spineColor(node.placement, this.theme));
+          material.emissiveIntensity = dim ? 0 : 0.22;
         }
         this.slideTo(node, this.restSlide(node));
       }
@@ -776,7 +786,9 @@ export class LibraryHall {
     hinge.position.set(thickness / 2 - board / 2, 0, depth / 2);
     const front = new THREE.Mesh(new THREE.BoxGeometry(board, height, depth), new THREE.MeshStandardMaterial({ color, roughness: 0.6 }));
     front.position.z = -depth / 2;
-    const coverMaterial = new THREE.MeshStandardMaterial({ map: toTexture(plainCoverCanvas(placement, this.theme), 4), roughness: 0.42 });
+    // Kapak kendi rengini korusun: loş ışıkta fotoğraf kararmasın diye bir kısmı ışıktan bağımsızdır
+    const plain = toTexture(plainCoverCanvas(placement, this.theme), 4);
+    const coverMaterial = new THREE.MeshStandardMaterial({ map: plain, emissiveMap: plain, emissive: '#ffffff', emissiveIntensity: 0.38, roughness: 0.42 });
     const coverFace = new THREE.Mesh(new THREE.PlaneGeometry(depth, height), coverMaterial);
     coverFace.rotation.y = Math.PI / 2;
     coverFace.position.set(board / 2 + 0.0005, 0, -depth / 2);
@@ -811,7 +823,7 @@ export class LibraryHall {
         return;
       }
       coverMaterial.map?.dispose();
-      coverMaterial.map = texture;
+      coverMaterial.map = coverMaterial.emissiveMap = texture;
       coverMaterial.needsUpdate = true;
       this.wake();
     };
@@ -856,7 +868,7 @@ export class LibraryHall {
     const share = wide ? 0.62 : 0.4;
     const distance = placement.height / (share * 2 * TAN);
     const halfWidth = distance * TAN * this.camera.aspect;
-    const offsetX = (wide ? -halfWidth * 0.4 : 0) + hero.open * placement.depth * (wide ? 0.3 : 0.42);
+    const offsetX = (wide ? -halfWidth * 0.3 : 0) + hero.open * placement.depth * (wide ? 0.3 : 0.42);
     const offsetY = wide ? 0.004 : distance * TAN * 0.42;
     const goal = new THREE.Vector3(this.camera.position.x + offsetX, this.camera.position.y + offsetY, this.camera.position.z - distance);
 
@@ -1134,7 +1146,7 @@ export class LibraryHall {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     // Dolap yüksekliği ekrana sığsın; alttaki gezinti çubuğuna pay bırakılır
-    this.fitDistance = clamp(((CASE.top + 0.42) / 2 / TAN) * (height < 520 ? 0.86 : 1), 2.2, 3.6);
+    this.fitDistance = clamp(((CASE.top + 0.62) / 2 / TAN) * (height < 520 ? 0.86 : 1), 2.2, 4);
     if (full || this.started === 0) this.target.d = this.fitDistance;
     if (this.reducedMotion) this.view.d = this.target.d;
     this.wake();

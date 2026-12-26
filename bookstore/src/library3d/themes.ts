@@ -25,7 +25,7 @@ export interface HallTheme {
 export const HALL_THEMES: Record<ShelfThemeId, HallTheme> = {
   classic: {
     wood: '#6b4228', woodDark: '#43271a', back: '#2f1c12', wall: '#3b2a20', wallTop: '#17100b',
-    floor: '#5a3a25', floorLine: '#2d1a10', rug: '#5c1f22', metal: '#b98d4a', lamp: '#ffc987', lampStrength: 0.95,
+    floor: '#5a3a25', floorLine: '#2d1a10', rug: '#5c1f22', metal: '#b98d4a', lamp: '#ffc987', lampStrength: 0.8,
     ambient: 1.25, key: 1.7,
     spines: ['#7a2424', '#2f5138', '#22395c', '#8a6630', '#55304a', '#9a7a50', '#443126', '#6b4524', '#2f4a47', '#93402a', '#c9b48c', '#1f2a36'],
     gold: '#e3bf78', plaqueText: '#2a1a0c', sign: '#e3bf78',
