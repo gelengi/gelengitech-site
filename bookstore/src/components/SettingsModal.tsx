@@ -148,10 +148,12 @@ export function SettingsModal({ open, config, canEdit, onClose, onSave, onLogin,
             Ön kapak fotoğrafı sunucu üzerinden Claude Haiku ile okunur (başlık, yazar, yayınevi); sayfa sayısı ve yıl Google Books / Open Library'den
             tamamlanır. Claude kullanılamazsa tarayıcıdaki OCR devreye girer (ilk kullanımda ~15 MB dil verisi indirilir).
           </p>
-          <p className="rounded-xl border border-line bg-white p-3.5 text-xs leading-relaxed text-muted">
-            Sunucuda <code className="font-mono text-ink">ANTHROPIC_API_KEY</code> (kapak okuma) ve <code className="font-mono text-ink">GOOGLE_BOOKS_API_KEY</code> (sayfa/yıl) tanımlı olmalı
-            (Cloudflare → Worker → Settings → Variables and Secrets). Anahtarlar tarayıcıya gönderilmez.
-          </p>
+          {canEdit && (
+            <p className="rounded-xl border border-line bg-white p-3.5 text-xs leading-relaxed text-muted">
+              Sunucuda <code className="font-mono text-ink">ANTHROPIC_API_KEY</code> (kapak okuma) ve <code className="font-mono text-ink">GOOGLE_BOOKS_API_KEY</code> (sayfa/yıl) tanımlı olmalı
+              (Cloudflare → Worker → Settings → Variables and Secrets). Anahtarlar tarayıcıya gönderilmez.
+            </p>
+          )}
           {canEdit && (
             <div
               className={`flex items-start gap-2 rounded-xl border p-3.5 text-sm ${

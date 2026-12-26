@@ -1146,7 +1146,9 @@ export class LibraryHall {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     // Dolap yüksekliği ekrana sığsın; alttaki gezinti çubuğuna pay bırakılır
-    this.fitDistance = clamp(((CASE.top + 0.62) / 2 / TAN) * (height < 520 ? 0.86 : 1), 2.2, 4);
+    // Dik ekranda alt ve üst düğmeler daha çok yer kapladığı için kamera biraz geriler
+    const visible = CASE.top + (width < height ? 1.18 : 0.62);
+    this.fitDistance = clamp((visible / 2 / TAN) * (height < 520 ? 0.86 : 1), 2.2, 4.6);
     if (full || this.started === 0) this.target.d = this.fitDistance;
     if (this.reducedMotion) this.view.d = this.target.d;
     this.wake();

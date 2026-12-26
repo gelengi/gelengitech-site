@@ -239,7 +239,7 @@ export function LibraryHall(props: LibraryHallProps) {
       {ready && (
         <>
           {/* Sağ üst: düzen, tema */}
-          <div className={`absolute right-3 top-3 flex flex-col items-end gap-2 transition duration-300 sm:right-5 sm:top-4 ${picked ? 'pointer-events-none opacity-0' : ''}`}>
+          <div className={`absolute right-3 top-3 flex flex-row-reverse items-center gap-2 transition duration-300 sm:right-5 sm:top-4 sm:flex-col sm:items-end ${picked ? 'pointer-events-none opacity-0' : ''}`}>
             <div className={`flex rounded-full p-0.5 ${glass}`} role="radiogroup" aria-label="Rafların düzeni">
               {(Object.keys(ARRANGEMENT_LABELS) as Arrangement[]).map((id) => (
                 <button
@@ -270,13 +270,13 @@ export function LibraryHall(props: LibraryHallProps) {
 
           {/* Arama/filtre sonucu */}
           {matches && !picked && (
-            <div className={`absolute left-3 top-3 rounded-full px-4 py-2 text-xs font-medium sm:left-5 sm:top-4 ${glass}`} role="status">
+            <div className={`absolute left-3 top-14 rounded-full px-4 py-2 text-xs font-medium sm:left-5 sm:top-4 ${glass}`} role="status">
               {matches.length === 0 ? 'Eşleşen kitap yok' : `${matches.length} kitap öne çıktı`}
             </div>
           )}
 
           {hint && !picked && !matches && (
-            <div className={`absolute left-3 top-3 flex max-w-[calc(100%-11rem)] items-start gap-2 rounded-2xl py-2 pl-4 pr-2 text-xs leading-relaxed sm:left-5 sm:top-4 sm:max-w-sm ${glass}`}>
+            <div className={`absolute left-3 top-3 flex items-start gap-2 rounded-2xl py-2 pl-4 pr-2 text-xs leading-relaxed max-sm:right-3 max-sm:top-14 sm:left-5 sm:top-4 sm:max-w-sm ${glass}`}>
               <p>
                 <span className="hidden [@media(pointer:fine)]:inline">Sürükle ya da kaydır, raflar arasında dolaş. Bir kitaba tıkla, rafından çıksın.</span>
                 <span className="[@media(pointer:fine)]:hidden">Kaydırarak dolaş, iki parmakla yaklaş. Bir kitaba dokun, rafından çıksın.</span>
