@@ -1,8 +1,25 @@
 // Ortak arayüz parçaları: Modal, onay penceresi, spinner, toast
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence } from 'motion/react';
+import * as m from 'motion/react-m';
 import { AlertTriangle, CheckCircle2, Info, Loader2, X } from 'lucide-react';
+
+// ------------------------------------------------------------------ Sayfa kaydırma kilidi
+
+let locks = 0;
+const openModals: object[] = [];
+
+/** Pencere açıkken arkadaki sayfa kaymasın. İç içe pencereler sayılır; son kapanan kilidi açar */
+export function lockScroll(): () => void {
+  if (locks++ === 0) document.documentElement.style.overflow = 'hidden';
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (--locks === 0) document.documentElement.style.overflow = '';
+  };
+}
 
 // ------------------------------------------------------------------ Modal
 
@@ -30,25 +47,34 @@ const SIZE_CLASS: Record<NonNullable<ModalProps['size']>, string> = {
 export function Modal({ open, onClose, title, subtitle, children, footer, size = 'md', locked = false }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
 
+  // onClose/locked her çizimde değişebilir; ref ile okunur ki odak yazarken panele geri sıçramasın
+  const latest = useRef({ onClose, locked });
+  latest.current = { onClose, locked };
+
   useEffect(() => {
     if (!open) return;
+    const layer = {};
+    openModals.push(layer);
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !locked) onClose();
+      // İç içe pencerelerde Esc yalnızca en üsttekini kapatır
+      if (event.key === 'Escape' && !latest.current.locked && openModals[openModals.length - 1] === layer) latest.current.onClose();
     };
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlock = lockScroll();
     window.addEventListener('keydown', onKey);
+    const opener = document.activeElement;
     panelRef.current?.focus();
     return () => {
-      document.body.style.overflow = previousOverflow;
+      openModals.splice(openModals.indexOf(layer), 1);
+      unlock();
       window.removeEventListener('keydown', onKey);
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
     };
-  }, [open, onClose, locked]);
+  }, [open]);
 
   return (
     <AnimatePresence>
       {open && (
-        <motion.div
+        <m.div
           className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 pt-[max(1rem,env(safe-area-inset-top))] backdrop-blur-[2px] sm:items-center sm:p-4"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -57,7 +83,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
             if (event.target === event.currentTarget && !locked) onClose();
           }}
         >
-          <motion.div
+          <m.div
             ref={panelRef}
             tabIndex={-1}
             role="dialog"
@@ -81,8 +107,8 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
             )}
             <div className="scrollbar-thin flex-1 overflow-y-auto">{children}</div>
             {footer && <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-white/60 px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-3">{footer}</div>}
-          </motion.div>
-        </motion.div>
+          </m.div>
+        </m.div>
       )}
     </AnimatePresence>
   );
@@ -174,9 +200,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div className="pointer-events-none fixed inset-x-0 top-[max(0.75rem,env(safe-area-inset-top))] z-[70] flex flex-col items-center gap-2 px-3" aria-live="polite">
         <AnimatePresence>
           {items.map((item) => (
-            <motion.div
+            <m.div
               key={item.id}
-              layout
               initial={{ opacity: 0, y: -12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -12 }}
@@ -186,7 +211,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               {item.kind === 'error' && <AlertTriangle size={18} className="mt-px shrink-0 text-danger" />}
               {item.kind === 'info' && <Info size={18} className="mt-px shrink-0 text-accent" />}
               <span>{item.message}</span>
-            </motion.div>
+            </m.div>
           ))}
         </AnimatePresence>
       </div>

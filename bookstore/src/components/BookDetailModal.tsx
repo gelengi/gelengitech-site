@@ -35,47 +35,68 @@ export function BookDetailModal({ book, coverSrc, canEdit, onClose, onEdit, onDe
               </button>
             </div>
 
-            <div className="mt-3">
-              <StatusBadge status={book.status} size="md" onClick={canEdit ? () => onCycleStatus(book) : undefined} />
-            </div>
-
-            <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
-              <Item label="Yayınevi" value={book.publisher} />
-              <Item label="Tür" value={book.genre} />
-              <Item label="Sayfa" value={book.pageCount ? String(book.pageCount) : ''} />
-              <Item label="Basım Yılı" value={book.publicationYear ? String(book.publicationYear) : ''} />
-              <Item label="Ne Zaman Aldım" value={book.purchaseDate ? formatDate(book.purchaseDate) : ''} />
-              <Item label="Nereden Aldım" value={book.purchasePlace} />
-              <Item label="Eklenme" value={new Date(book.createdAt).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })} />
-            </dl>
-
-            {book.readingNote && (
-              <section className="mt-5 rounded-lg border border-line bg-soft/60 px-4 py-3">
-                <h3 className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted">Okuduktan Sonra Notum</h3>
-                <p className="mt-1.5 whitespace-pre-wrap text-[15px] leading-relaxed">{book.readingNote}</p>
-              </section>
-            )}
-
-            {book.notes && (
-              <blockquote className="mt-5 whitespace-pre-wrap border-l-2 border-accent/60 pl-4 font-serif text-[15px] italic leading-relaxed text-ink/85">{book.notes}</blockquote>
-            )}
-
-            {canEdit && (
-              <div className="mt-6 flex gap-2">
-                <button type="button" className="btn-secondary" onClick={() => onEdit(book)}>
-                  <Pencil size={15} />
-                  Düzenle
-                </button>
-                <button type="button" className="btn-ghost text-danger hover:text-danger" onClick={() => onDelete(book)}>
-                  <Trash2 size={15} />
-                  Sil
-                </button>
-              </div>
-            )}
+            <BookFacts book={book} canEdit={canEdit} onEdit={onEdit} onDelete={onDelete} onCycleStatus={onCycleStatus} />
           </div>
         </div>
       )}
     </Modal>
+  );
+}
+
+interface BookFactsProps {
+  book: Book;
+  canEdit: boolean;
+  onEdit: (book: Book) => void;
+  onDelete: (book: Book) => void;
+  onCycleStatus: (book: Book) => void;
+}
+
+/** Durum, künye, notlar ve sahip düğmeleri; detay penceresi ve 3B kitaplık ortak kullanır */
+export function BookFacts({ book, canEdit, onEdit, onDelete, onCycleStatus }: BookFactsProps) {
+  // Boş alanlar gizlenir: "—" dolu bir tablo yerine yalnızca bilinenler görünür
+  const facts: [label: string, value: string][] = [
+    ['Yayınevi', book.publisher],
+    ['Tür', book.genre],
+    ['Sayfa', book.pageCount ? String(book.pageCount) : ''],
+    ['Basım Yılı', book.publicationYear ? String(book.publicationYear) : ''],
+    ['Ne Zaman Aldım', book.purchaseDate ? formatDate(book.purchaseDate) : ''],
+    ['Nereden Aldım', book.purchasePlace],
+    ['Eklenme', new Date(book.createdAt).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })],
+  ];
+  return (
+    <>
+      <div className="mt-3">
+        <StatusBadge status={book.status} size="md" onClick={canEdit ? () => onCycleStatus(book) : undefined} />
+      </div>
+
+      <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
+        {facts.map(([label, value]) => (value ? <Item key={label} label={label} value={value} /> : null))}
+      </dl>
+
+      {book.readingNote && (
+        <section className="mt-5 rounded-lg border border-line bg-soft/60 px-4 py-3">
+          <h3 className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted">Okuduktan Sonra Notum</h3>
+          <p className="mt-1.5 whitespace-pre-wrap text-[15px] leading-relaxed">{book.readingNote}</p>
+        </section>
+      )}
+
+      {book.notes && (
+        <blockquote className="mt-5 whitespace-pre-wrap border-l-2 border-accent/60 pl-4 font-serif text-[15px] italic leading-relaxed text-ink/85">{book.notes}</blockquote>
+      )}
+
+      {canEdit && (
+        <div className="mt-6 flex gap-2">
+          <button type="button" className="btn-secondary" onClick={() => onEdit(book)}>
+            <Pencil size={15} />
+            Düzenle
+          </button>
+          <button type="button" className="btn-ghost text-danger hover:text-danger" onClick={() => onDelete(book)}>
+            <Trash2 size={15} />
+            Sil
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -86,11 +107,11 @@ function formatDate(value: string): string {
   return new Date(year, month - 1, day).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
-function Item({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+function Item({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <dt className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted">{label}</dt>
-      <dd className={`mt-0.5 ${mono ? 'font-mono text-[13px]' : ''}`}>{value || '—'}</dd>
+      <dd className="mt-0.5">{value}</dd>
     </div>
   );
 }

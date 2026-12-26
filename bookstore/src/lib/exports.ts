@@ -2,6 +2,7 @@
 
 import type { Book } from '../types';
 import { sortByAuthorTitle } from './filters';
+import { createXlsx } from './xlsx';
 
 function todayStamp(): string {
   const d = new Date();
@@ -20,39 +21,24 @@ function triggerDownload(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+const EXCEL_HEADER = ['#', 'Yazar', 'Kitap Adı', 'Yayınevi', 'Tür', 'Sayfa Sayısı', 'Basım Yılı', 'Durum', 'Alış Tarihi', 'Nereden Alındı', 'Okuma Notu', 'Notlar'] as const;
+
 export async function exportToExcel(books: readonly Book[]): Promise<void> {
-  const XLSX = await import('xlsx');
-  const rows = sortByAuthorTitle(books).map((book, index) => ({
-    '#': index + 1,
-    Yazar: book.author,
-    'Kitap Adı': book.title,
-    Yayınevi: book.publisher,
-    Tür: book.genre,
-    'Sayfa Sayısı': book.pageCount || '',
-    'Basım Yılı': book.publicationYear ?? '',
-    Durum: book.status,
-    'Alış Tarihi': book.purchaseDate ?? '',
-    'Nereden Alındı': book.purchasePlace,
-    'Okuma Notu': book.readingNote,
-    Notlar: book.notes,
-  }));
-  const sheet = XLSX.utils.json_to_sheet(rows);
-  const headers = Object.keys(rows[0] ?? { '#': '' });
-  // Otomatik kolon genişliği (en uzun hücreye göre, 60 karakterle sınırlı)
-  sheet['!cols'] = headers.map((header) => {
-    const longest = rows.reduce((max, row) => {
-      const value = (row as Record<string, unknown>)[header];
-      return Math.max(max, String(value ?? '').length);
-    }, header.length);
-    return { wch: Math.min(60, longest + 2) };
-  });
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, sheet, 'Kitaplığım');
-  const data = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
-  triggerDownload(
-    new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-    `kitapligim_${todayStamp()}.xlsx`,
-  );
+  const rows = sortByAuthorTitle(books).map((book, index) => [
+    index + 1,
+    book.author,
+    book.title,
+    book.publisher,
+    book.genre,
+    book.pageCount || '',
+    book.publicationYear ?? '',
+    book.status,
+    book.purchaseDate ?? '',
+    book.purchasePlace,
+    book.readingNote,
+    book.notes,
+  ]);
+  triggerDownload(await createXlsx('Kitaplığım', EXCEL_HEADER, rows), `kitapligim_${todayStamp()}.xlsx`);
 }
 
 function safeFileName(value: string): string {

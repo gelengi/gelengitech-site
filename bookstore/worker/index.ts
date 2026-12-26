@@ -25,11 +25,21 @@ export interface Env {
   GOOGLE_BOOKS_API_KEY?: string;
   /** İsteğe bağlı: `wrangler secret put ANTHROPIC_API_KEY` — kapak fotoğrafını Claude Haiku ile okumak için */
   ANTHROPIC_API_KEY?: string;
+  /** Cloudflare Images bağlantısı — küçük kapaklar için; yoksa/kota dolarsa özgün kapak verilir */
+  IMAGES?: ImagesBinding;
 }
 
 const API_PREFIX = '/bookstore/api';
 const TOKEN_TTL_DAYS = 30;
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
+/** İstek gövdesi üst sınırı (3 MB görselin base64 hali + form alanları) */
+const MAX_BODY_BYTES = 6 * 1024 * 1024;
+/** Raflarda ve ızgarada kullanılan küçük kapak genişliği (px) */
+const THUMB_WIDTH = 360;
+/** Giriş koruması: aynı IP'den bu süre içinde en fazla bu kadar deneme */
+const LOGIN_WINDOW_MS = 15 * 60_000;
+const LOGIN_MAX_ATTEMPTS = 8;
+const COVER_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const COVER_HOSTS = new Set([
   'books.google.com',
   'books.googleusercontent.com',
@@ -59,6 +69,7 @@ class HttpError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    public readonly headers: Record<string, string> = {},
   ) {
     super(message);
   }
@@ -69,8 +80,17 @@ class HttpError extends Error {
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, If-None-Match',
+  'Access-Control-Expose-Headers': 'ETag',
   'Access-Control-Max-Age': '86400',
+};
+
+/** API yanıtları hiçbir zaman sayfa olarak çalıştırılmamalı */
+const SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+  'Referrer-Policy': 'no-referrer',
+  'Strict-Transport-Security': 'max-age=31536000',
 };
 
 function json(data: unknown, status = 200, extra: Record<string, string> = {}): Response {
@@ -80,6 +100,7 @@ function json(data: unknown, status = 200, extra: Record<string, string> = {}): 
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
       ...CORS_HEADERS,
+      ...SECURITY_HEADERS,
       ...extra,
     },
   });
@@ -120,6 +141,14 @@ const ADDED_COLUMNS: ReadonlyArray<[name: string, definition: string]> = [
   ['purchase_place', "TEXT NOT NULL DEFAULT ''"],
   ['reading_note', "TEXT NOT NULL DEFAULT ''"],
 ];
+const EXTRA_SCHEMA: readonly string[] = [
+  // Liste sorgusu kapak tarihini bu indeksten okur; indeks olmadan SQLite her satırda ~150 KB'lık görselin üzerinden geçiyor
+  'CREATE INDEX IF NOT EXISTS idx_covers_version ON covers (book_id, updated_at)',
+  // Küçük kapaklar: ilk istekte üretilir, kapak değişince yenilenir
+  'CREATE TABLE IF NOT EXISTS thumbs (book_id INTEGER PRIMARY KEY, source_updated_at TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL)',
+  // Giriş denemeleri (IP'nin kendisi değil, HMAC özeti tutulur)
+  'CREATE TABLE IF NOT EXISTS login_attempts (ip_hash TEXT PRIMARY KEY, attempts INTEGER NOT NULL, window_start INTEGER NOT NULL)',
+];
 let schemaReady: Promise<void> | null = null;
 
 function ensureSchema(env: Env): Promise<void> {
@@ -128,7 +157,7 @@ function ensureSchema(env: Env): Promise<void> {
       const { results } = await env.DB.prepare('PRAGMA table_info(books)').all<{ name: string }>();
       const existing = new Set(results.map((column) => column.name));
       const missing = ADDED_COLUMNS.filter(([name]) => !existing.has(name));
-      if (missing.length === 0) return;
+      await env.DB.batch(EXTRA_SCHEMA.map((sql) => env.DB.prepare(sql)));
       for (const [name, definition] of missing) {
         try {
           await env.DB.prepare(`ALTER TABLE books ADD COLUMN ${name} ${definition}`).run();
@@ -147,7 +176,12 @@ function ensureSchema(env: Env): Promise<void> {
 
 const SELECT_BOOKS = `
   SELECT b.*, c.updated_at AS cover_updated_at
-  FROM books b LEFT JOIN covers c ON c.book_id = b.id`;
+  FROM books b LEFT JOIN covers c INDEXED BY idx_covers_version ON c.book_id = b.id`;
+
+/** Alış bilgisi ve kişisel notlar yalnızca sahibe gider */
+function publicBook(book: Book): Book {
+  return { ...book, notes: '', readingNote: '', purchasePlace: '', purchaseDate: undefined };
+}
 
 async function getBook(env: Env, id: number): Promise<Book> {
   const row = await env.DB.prepare(`${SELECT_BOOKS} WHERE b.id = ?`).bind(id).first<BookRow>();
@@ -156,6 +190,7 @@ async function getBook(env: Env, id: number): Promise<Book> {
 }
 
 async function readJson<T>(request: Request): Promise<T> {
+  if (Number(request.headers.get('Content-Length') ?? 0) > MAX_BODY_BYTES) throw new HttpError(413, 'İstek çok büyük');
   try {
     return (await request.json()) as T;
   } catch {
@@ -257,7 +292,7 @@ async function fetchRemoteCover(url: string): Promise<{ mime: string; bytes: Uin
   parsed.protocol = 'https:';
   const response = await fetch(parsed.toString(), { headers: { 'User-Agent': 'gelengitech-bookstore/1.0' } });
   const mime = (response.headers.get('Content-Type') ?? '').split(';')[0]?.trim() ?? '';
-  if (!response.ok || !mime.startsWith('image/')) throw new HttpError(502, 'Kapak görseli indirilemedi');
+  if (!response.ok || !COVER_MIMES.has(mime)) throw new HttpError(502, 'Kapak görseli indirilemedi');
   const buffer = await response.arrayBuffer();
   if (buffer.byteLength > MAX_IMAGE_BYTES) throw new HttpError(413, 'Kapak görseli çok büyük');
   // Open Library, kapak yoksa 1x1 boş gif döndürür
@@ -355,6 +390,27 @@ async function isAuthenticated(request: Request, env: Env): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Deneme önce sayılır, sonra şifre kontrol edilir; böylece paralel istekler de sınıra takılır */
+async function countLoginAttempt(request: Request, env: Env, secret: string): Promise<string> {
+  await ensureSchema(env);
+  const ipHash = await hmac(secret, `login:${request.headers.get('CF-Connecting-IP') ?? 'yerel'}`);
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    `INSERT INTO login_attempts (ip_hash, attempts, window_start) VALUES (?1, 1, ?2)
+     ON CONFLICT(ip_hash) DO UPDATE SET
+       attempts = CASE WHEN window_start < ?3 THEN 1 ELSE attempts + 1 END,
+       window_start = CASE WHEN window_start < ?3 THEN ?2 ELSE window_start END
+     RETURNING attempts, window_start`,
+  )
+    .bind(ipHash, now, now - LOGIN_WINDOW_MS)
+    .first<{ attempts: number; window_start: number }>();
+  if (row && row.attempts > LOGIN_MAX_ATTEMPTS) {
+    const seconds = Math.max(1, Math.ceil((row.window_start + LOGIN_WINDOW_MS - now) / 1000));
+    throw new HttpError(429, `Çok fazla deneme yapıldı. ${Math.ceil(seconds / 60)} dakika sonra tekrar deneyin.`, { 'Retry-After': String(seconds) });
+  }
+  return ipHash;
 }
 
 async function requireAuth(request: Request, env: Env): Promise<void> {
@@ -507,9 +563,85 @@ async function recognizeCover(env: Env, image: unknown): Promise<CoverReading> {
   };
 }
 
+// ---------------------------------------------------------------- kapaklar
+
+interface CoverData {
+  mime: string;
+  data: ArrayBuffer | number[];
+}
+
+function blobBuffer(data: ArrayBuffer | number[]): ArrayBuffer {
+  return data instanceof ArrayBuffer ? data : new Uint8Array(data).buffer;
+}
+
+async function readThumb(env: Env, id: number): Promise<CoverData | null> {
+  const row = await env.DB.prepare(
+    `SELECT t.mime, t.data FROM covers c INDEXED BY idx_covers_version
+     JOIN thumbs t ON t.book_id = c.book_id AND t.source_updated_at = c.updated_at WHERE c.book_id = ?`,
+  )
+    .bind(id)
+    .first<CoverData>();
+  return row ?? null;
+}
+
+/** Kapağı küçültüp D1'e yazar; Images bağlantısı yoksa veya kota dolduysa null */
+async function createThumb(env: Env, ctx: ExecutionContext, id: number, cover: CoverData & { updated_at: string }): Promise<CoverData | null> {
+  if (!env.IMAGES) return null;
+  try {
+    const stream = new Blob([blobBuffer(cover.data)]).stream();
+    const output = await env.IMAGES.input(stream).transform({ width: THUMB_WIDTH, fit: 'scale-down' }).output({ format: 'image/webp', quality: 78 });
+    const data = await output.response().arrayBuffer();
+    if (data.byteLength === 0) return null;
+    ctx.waitUntil(
+      env.DB.prepare('INSERT OR REPLACE INTO thumbs (book_id, source_updated_at, mime, data) VALUES (?, ?, ?, ?)')
+        .bind(id, cover.updated_at, 'image/webp', data)
+        .run()
+        .catch((error: unknown) => console.warn('Küçük kapak kaydedilemedi', id, error)),
+    );
+    return { mime: 'image/webp', data };
+  } catch (error) {
+    console.warn('Küçük kapak üretilemedi', id, error);
+    return null;
+  }
+}
+
+async function coverResponse(request: Request, env: Env, ctx: ExecutionContext, id: number): Promise<Response> {
+  const url = new URL(request.url);
+  const wantsThumb = url.searchParams.get('size') === 'thumb';
+  // Önbellek anahtarı yalnızca bilinen parametrelerden kurulur (rastgele sorgularla önbellek atlatılamasın)
+  const version = url.searchParams.get('v') ?? '';
+  const cacheKey = new Request(`${url.origin}${url.pathname}?v=${encodeURIComponent(version)}${wantsThumb ? '&size=thumb' : ''}`);
+  const cached = await caches.default.match(cacheKey);
+  if (cached) return cached;
+
+  let cover: CoverData | null = wantsThumb ? await readThumb(env, id) : null;
+  let final = true;
+  if (!cover) {
+    const original = await env.DB.prepare('SELECT mime, data, updated_at FROM covers WHERE book_id = ?').bind(id).first<CoverData & { updated_at: string }>();
+    if (!original) throw new HttpError(404, 'Kapak yok');
+    cover = original;
+    if (wantsThumb) {
+      const thumb = await createThumb(env, ctx, id, original);
+      if (thumb) cover = thumb;
+      else final = false; // özgün kapak yedek olarak veriliyor; küçük hali sonra üretilebilsin
+    }
+  }
+  const response = new Response(blobBuffer(cover.data), {
+    headers: {
+      'Content-Type': cover.mime,
+      // Adreste ?v=<güncelleme zamanı> olduğu için uzun süre önbelleklenebilir
+      'Cache-Control': final && version ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
+      ...CORS_HEADERS,
+      ...SECURITY_HEADERS,
+    },
+  });
+  ctx.waitUntil(caches.default.put(cacheKey, response.clone()));
+  return response;
+}
+
 // ---------------------------------------------------------------- routes
 
-async function handleApi(request: Request, env: Env, path: string): Promise<Response> {
+async function handleApi(request: Request, env: Env, ctx: ExecutionContext, path: string): Promise<Response> {
   const method = request.method.toUpperCase();
   if (method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
 
@@ -523,13 +655,15 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   // POST /auth/login  |  GET /auth/me
   if (segments[0] === 'auth') {
     if (segments[1] === 'login' && method === 'POST') {
-      const { password } = requireSecrets(env);
+      const { password, secret } = requireSecrets(env);
+      const ipHash = await countLoginAttempt(request, env, secret);
       const body = await readJson<{ password?: unknown }>(request);
       const given = typeof body.password === 'string' ? body.password : '';
       if (!(await safeEqual(given, password))) {
         await new Promise((resolve) => setTimeout(resolve, 600)); // kaba kuvveti yavaşlat
         throw new HttpError(401, 'Şifre hatalı');
       }
+      await env.DB.prepare('DELETE FROM login_attempts WHERE ip_hash = ?').bind(ipHash).run();
       return json(await issueToken(env));
     }
     if (segments[1] === 'me' && method === 'GET') {
@@ -562,8 +696,17 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   // /books
   if (segments.length === 1) {
     if (method === 'GET') {
+      const owner = await isAuthenticated(request, env);
+      const version = await env.DB.prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS u FROM books').first<{ n: number; u: string | null }>();
+      const etag = `W/"${owner ? 'o' : 'p'}2-${version?.n ?? 0}-${version?.u ?? ''}"`;
+      // Değişiklik yoksa gövdesiz 304: tarayıcı elindeki listeyi kullanır
+      const headers = { ETag: etag, 'Cache-Control': 'private, no-cache', Vary: 'Authorization' };
+      if (request.headers.get('If-None-Match') === etag) {
+        return new Response(null, { status: 304, headers: { ...CORS_HEADERS, ...SECURITY_HEADERS, ...headers } });
+      }
       const { results } = await env.DB.prepare(`${SELECT_BOOKS} ORDER BY b.created_at DESC, b.id DESC`).all<BookRow>();
-      return json(results.map(rowToBook));
+      const list = results.map(rowToBook);
+      return json(owner ? list : list.map(publicBook), 200, headers);
     }
     if (method === 'POST') {
       await requireAuth(request, env);
@@ -582,7 +725,13 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
         )
         .first<{ id: number }>();
       if (!inserted) throw new HttpError(500, 'Kitap kaydedilemedi');
-      if (cover) await coverStatement(env, inserted.id, cover).run();
+      if (cover) {
+        await env.DB.batch([
+          coverStatement(env, inserted.id, cover),
+          // liste sürümü (ETag) kapak yazıldıktan sonra değişsin
+          env.DB.prepare('UPDATE books SET updated_at = ? WHERE id = ?').bind(nowIso(), inserted.id),
+        ]);
+      }
       return json(await getBook(env, inserted.id), 201);
     }
   }
@@ -603,23 +752,14 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
 
   // GET /books/:id/cover
   if (segments.length === 3 && segments[2] === 'cover' && method === 'GET') {
-    const row = await env.DB.prepare('SELECT mime, data FROM covers WHERE book_id = ?')
-      .bind(id)
-      .first<{ mime: string; data: ArrayBuffer | number[] }>();
-    if (!row) throw new HttpError(404, 'Kapak yok');
-    const body = row.data instanceof ArrayBuffer ? row.data : new Uint8Array(row.data).buffer;
-    return new Response(body, {
-      headers: {
-        'Content-Type': row.mime,
-        // URL'de ?v=<güncelleme zamanı> olduğu için uzun süre önbelleklenebilir
-        'Cache-Control': 'public, max-age=31536000, immutable',
-        ...CORS_HEADERS,
-      },
-    });
+    return coverResponse(request, env, ctx, id);
   }
 
   if (segments.length === 2) {
-    if (method === 'GET') return json(await getBook(env, id));
+    if (method === 'GET') {
+      const book = await getBook(env, id);
+      return json((await isAuthenticated(request, env)) ? book : publicBook(book));
+    }
 
     if (method === 'PUT') {
       await requireAuth(request, env);
@@ -659,6 +799,7 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
     if (method === 'DELETE') {
       await requireAuth(request, env);
       await env.DB.batch([
+        env.DB.prepare('DELETE FROM thumbs WHERE book_id = ?').bind(id),
         env.DB.prepare('DELETE FROM covers WHERE book_id = ?').bind(id),
         env.DB.prepare('DELETE FROM books WHERE id = ?').bind(id),
       ]);
@@ -670,13 +811,13 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === API_PREFIX || url.pathname.startsWith(`${API_PREFIX}/`)) {
       try {
-        return await handleApi(request, env, url.pathname.slice(API_PREFIX.length));
+        return await handleApi(request, env, ctx, url.pathname.slice(API_PREFIX.length));
       } catch (error) {
-        if (error instanceof HttpError) return json({ error: error.message }, error.status);
+        if (error instanceof HttpError) return json({ error: error.message }, error.status, error.headers);
         console.error(error);
         return json({ error: 'Sunucu hatası' }, 500);
       }

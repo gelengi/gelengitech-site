@@ -18,13 +18,15 @@
   "dependencies": {
     "@capacitor/core": "^8.5.3",
     "@capacitor/ios": "^8.5.3",
+    "@fontsource-variable/inter": "^6.0.0",
+    "@fontsource-variable/playfair-display": "^6.0.0",
     "jszip": "^3.10.2",
     "lucide-react": "^1.57.0",
     "motion": "^14.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tesseract.js": "^7.0.0",
-    "xlsx": "^0.18.5"
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.5.3",
@@ -33,6 +35,7 @@
     "@types/node": "^26.6.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^6.1.2",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",

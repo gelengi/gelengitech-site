@@ -22,8 +22,11 @@
       "migrations_dir": "bookstore/migrations"
     }
   ],
+  // Kapakların küçük hali (raf ve ızgara) — kota dolarsa Worker özgün kapağa döner
+  "images": { "binding": "IMAGES" },
   // PR önizlemeleri (Worker Previews) gerçek kitaplığa dokunmasın diye ayrı, boş bir veritabanı kullanır
   "previews": {
+    "images": { "binding": "IMAGES" },
     "d1_databases": [
       {
         "binding": "DB",

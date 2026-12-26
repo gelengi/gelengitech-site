@@ -1,8 +1,9 @@
 @import 'tailwindcss';
+@import './fonts.css';
 
 @theme {
-  --font-serif: 'Playfair Display', Georgia, 'Times New Roman', serif;
-  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-serif: 'Playfair Display Variable', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
 
   --color-paper: #fdfcfb;
   --color-ink: #1a1a1a;
@@ -69,6 +70,39 @@
 .scrollbar-thin {
   scrollbar-width: thin;
   scrollbar-color: #d9d2cb transparent;
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Uzun ızgarada ekran dışındaki kartlar çizilmez; kaydırdıkça devreye girer */
+.book-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 290px;
+}
+
+/* 3B kitaplıkta künye paneli */
+.hall-panel {
+  animation: hall-panel 0.45s 0.38s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+@keyframes hall-panel {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* iOS: 16px'ten küçük yazılı alana odaklanınca sayfa otomatik yakınlaşıyor ve geri dönmüyor.

@@ -32,7 +32,8 @@ export interface DbClient {
   recognize(image: string): Promise<CoverReading>;
   /** Sunucudaki Anthropic anahtarının durumu (yalnızca sahip) */
   recognizeStatus(): Promise<RecognizeStatus>;
-  coverUrl(book: Book): string;
+  /** `thumb`: raf ve ızgara için küçük kapak (sunucu üretemezse özgün kapağı verir) */
+  coverUrl(book: Book, size?: 'full' | 'thumb'): string;
 }
 
 function isApiError(value: unknown): value is ApiError {
@@ -88,6 +89,6 @@ export function createDbClient(apiBase: string, getToken: () => string): DbClien
     recognize: (image) => request<CoverReading>('/recognize', { method: 'POST', body: JSON.stringify({ image }) }),
     recognizeStatus: () => request<RecognizeStatus>('/recognize/status'),
     lookup: async (query) => (await request<{ items: GoogleVolumeInfo[] }>(`/lookup?q=${encodeURIComponent(query)}`)).items,
-    coverUrl: (book) => (book.imageUrl ? `${origin}${book.imageUrl}` : ''),
+    coverUrl: (book, size = 'full') => (book.imageUrl ? `${origin}${book.imageUrl}${size === 'thumb' ? '&size=thumb' : ''}` : ''),
   };
 }

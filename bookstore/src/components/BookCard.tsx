@@ -19,15 +19,9 @@ interface BookCardProps {
 
 function BookCardBase({ book, coverSrc, canEdit, selected, statusBusy, onOpen, onEdit, onDelete, onToggleSelect, onCycleStatus }: BookCardProps) {
   return (
-    <article className="group relative flex flex-col">
+    <article className="book-card group relative flex flex-col">
       <div
-        role="button"
-        tabIndex={0}
-        onClick={() => onOpen(book)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') onOpen(book);
-        }}
-        className={`relative aspect-[3/4] cursor-pointer overflow-hidden rounded-md bg-soft shadow-[0_1px_2px_rgba(26,26,26,0.08),0_8px_24px_-12px_rgba(26,26,26,0.35)] ring-1 transition duration-300 group-hover:-translate-y-1 group-hover:shadow-[0_2px_4px_rgba(26,26,26,0.08),0_18px_36px_-14px_rgba(26,26,26,0.45)] ${
+        className={`relative aspect-[3/4] overflow-hidden rounded-md bg-soft shadow-[0_1px_2px_rgba(26,26,26,0.08),0_8px_24px_-12px_rgba(26,26,26,0.35)] ring-1 transition duration-300 group-hover:-translate-y-1 group-hover:shadow-[0_2px_4px_rgba(26,26,26,0.08),0_18px_36px_-14px_rgba(26,26,26,0.45)] ${
           selected ? 'ring-2 ring-ink' : 'ring-ink/5'
         }`}
       >
@@ -35,7 +29,10 @@ function BookCardBase({ book, coverSrc, canEdit, selected, statusBusy, onOpen, o
         {/* sırt gölgesi — gerçek kitap hissi */}
         <div className="pointer-events-none absolute inset-y-0 left-0 w-3 bg-gradient-to-r from-black/25 to-transparent" />
 
-        <div className="absolute bottom-2 left-2">
+        {/* Kapağın tamamı tek düğme; durum/seçim/düzenleme düğmeleri üstünde ayrı durur (iç içe düğme olmasın) */}
+        <button type="button" onClick={() => onOpen(book)} aria-label={`${book.title}, ayrıntıları aç`} className="absolute inset-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink" />
+
+        <div className={`absolute bottom-2 left-2 ${canEdit ? '' : 'pointer-events-none'}`}>
           <StatusBadge status={book.status} onClick={canEdit ? () => onCycleStatus(book) : undefined} busy={statusBusy} />
         </div>
 
@@ -44,10 +41,7 @@ function BookCardBase({ book, coverSrc, canEdit, selected, statusBusy, onOpen, o
             <button
               type="button"
               aria-label={selected ? 'Seçimi kaldır' : 'Seç'}
-              onClick={(event) => {
-                event.stopPropagation();
-                onToggleSelect(book);
-              }}
+              onClick={() => onToggleSelect(book)}
               className={`absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-md border transition ${
                 selected
                   ? 'border-ink bg-ink text-paper'
@@ -60,10 +54,7 @@ function BookCardBase({ book, coverSrc, canEdit, selected, statusBusy, onOpen, o
               <button
                 type="button"
                 aria-label="Düzenle"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onEdit(book);
-                }}
+                onClick={() => onEdit(book)}
                 className="flex h-7 w-7 items-center justify-center rounded-md bg-white/90 text-ink shadow-sm backdrop-blur hover:bg-white"
               >
                 <Pencil size={14} />
@@ -71,10 +62,7 @@ function BookCardBase({ book, coverSrc, canEdit, selected, statusBusy, onOpen, o
               <button
                 type="button"
                 aria-label="Sil"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onDelete(book);
-                }}
+                onClick={() => onDelete(book)}
                 className="flex h-7 w-7 items-center justify-center rounded-md bg-white/90 text-danger shadow-sm backdrop-blur hover:bg-white"
               >
                 <Trash2 size={14} />

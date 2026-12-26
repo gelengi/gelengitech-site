@@ -1,6 +1,7 @@
 // Seçim yapıldığında altta beliren yüzen toplu işlem çubuğu
 
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence } from 'motion/react';
+import * as m from 'motion/react-m';
 import { X } from 'lucide-react';
 import type { ReadingStatus } from '../types';
 import { READING_STATUSES } from '../types';
@@ -17,7 +18,7 @@ export function BulkBar({ count, busy, onSetStatus, onClear }: BulkBarProps) {
   return (
     <AnimatePresence>
       {count > 0 && (
-        <motion.div
+        <m.div
           initial={{ y: 80, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           exit={{ y: 80, opacity: 0 }}
@@ -44,7 +45,7 @@ export function BulkBar({ count, busy, onSetStatus, onClear }: BulkBarProps) {
           <button type="button" onClick={onClear} disabled={busy} className="flex h-8 w-8 items-center justify-center rounded-lg text-paper/70 transition hover:bg-white/10 hover:text-paper" aria-label="Seçimi temizle" title="Seçimi temizle">
             <X size={16} />
           </button>
-        </motion.div>
+        </m.div>
       )}
     </AnimatePresence>
   );

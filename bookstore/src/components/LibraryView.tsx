@@ -1,11 +1,11 @@
-// 3B görünümlü ahşap kitaplık rafı — kitap sırtları, sayfa sayısına göre kalınlık, 4 tema
+// Düz raf görünümü: WebGL olmayan cihazlarda 3B kitaplığın (LibraryHall) yerine geçer. Tema adları ortaktır.
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { motion } from 'motion/react';
 import { Library, X } from 'lucide-react';
 import type { Book } from '../types';
 import { sortByAuthorTitle } from '../lib/filters';
 import { hashString } from './BookCover';
+import { lockScroll } from './ui';
 
 export type ShelfThemeId = 'classic' | 'modern' | 'minimal' | 'royal';
 
@@ -92,6 +92,8 @@ const SPINE_GAP = 2;
 
 interface LibraryViewProps {
   open: boolean;
+  /** Üstte kitap penceresi açıkken Esc rafı kapatmasın */
+  suspended: boolean;
   books: readonly Book[];
   theme: ShelfThemeId;
   onThemeChange: (theme: ShelfThemeId) => void;
@@ -99,7 +101,7 @@ interface LibraryViewProps {
   onOpenBook: (book: Book) => void;
 }
 
-export function LibraryView({ open, books, theme, onThemeChange, onClose, onOpenBook }: LibraryViewProps) {
+export function LibraryView({ open, suspended, books, theme, onThemeChange, onClose, onOpenBook }: LibraryViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const t = SHELF_THEMES[theme];
@@ -113,18 +115,21 @@ export function LibraryView({ open, books, theme, onThemeChange, onClose, onOpen
       if (entry) setWidth(entry.contentRect.width);
     });
     observer.observe(element);
+    const unlock = lockScroll();
+    return () => {
+      observer.disconnect();
+      unlock();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || suspended) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [open, onClose]);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, suspended, onClose]);
 
   // Kitapları raflara yerleştir (açgözlü paketleme)
   const shelves = useMemo(() => {
@@ -152,11 +157,9 @@ export function LibraryView({ open, books, theme, onThemeChange, onClose, onOpen
   if (!open) return null;
 
   return (
-    <motion.div
+    <div
       className="fixed inset-0 z-40 flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
       style={{ background: t.wall }}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
       role="dialog"
       aria-modal="true"
       aria-label="Kitaplık rafı"
@@ -195,8 +198,8 @@ export function LibraryView({ open, books, theme, onThemeChange, onClose, onOpen
               {/* raf içi ışık */}
               <div className="pointer-events-none absolute inset-x-0 top-0" style={{ height: shelfHeight, background: t.light }} />
               <div className="relative flex items-end" style={{ height: shelfHeight, gap: SPINE_GAP, perspective: '900px' }}>
-                {shelf.map((book, index) => (
-                  <Spine key={book.id} book={book} theme={t} shelfHeight={shelfHeight} delay={Math.min(index * 0.012, 0.4)} onClick={() => onOpenBook(book)} />
+                {shelf.map((book) => (
+                  <Spine key={book.id} book={book} theme={t} shelfHeight={shelfHeight} onClick={() => onOpenBook(book)} />
                 ))}
               </div>
               {/* raf tahtası */}
@@ -213,7 +216,7 @@ export function LibraryView({ open, books, theme, onThemeChange, onClose, onOpen
           )}
         </div>
       </div>
-    </motion.div>
+    </div>
   );
 }
 
@@ -221,11 +224,10 @@ interface SpineProps {
   book: Book;
   theme: ShelfTheme;
   shelfHeight: number;
-  delay: number;
   onClick: () => void;
 }
 
-function Spine({ book, theme, shelfHeight, delay, onClick }: SpineProps) {
+function Spine({ book, theme, shelfHeight, onClick }: SpineProps) {
   const hash = hashString(`${book.id}-${book.title}`);
   const color = theme.spines[hash % theme.spines.length] ?? '#555555';
   const width = spineWidth(book.pageCount);
@@ -243,16 +245,12 @@ function Spine({ book, theme, shelfHeight, delay, onClick }: SpineProps) {
   };
 
   return (
-    <motion.button
+    <button
       type="button"
       onClick={onClick}
       title={`${book.title}${book.author ? ` — ${book.author}` : ''}`}
-      className="relative flex shrink-0 flex-col items-center justify-between overflow-hidden rounded-t-[2px] py-2 shadow-[1px_0_2px_rgba(0,0,0,0.35)] outline-none focus-visible:ring-2 focus-visible:ring-white"
+      className="relative flex shrink-0 flex-col items-center justify-between overflow-hidden rounded-t-[2px] py-2 shadow-[1px_0_2px_rgba(0,0,0,0.35)] outline-none transition-transform duration-200 hover:-translate-y-2.5 focus-visible:-translate-y-2.5 focus-visible:ring-2 focus-visible:ring-white"
       style={style}
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay, duration: 0.3 }}
-      whileHover={{ y: -10, rotateY: -8 }}
     >
       <span className="h-[2px] w-full" style={{ background: theme.accentLine }} />
       <span className="spine-text flex min-h-0 flex-1 items-center gap-1.5 overflow-hidden px-0.5 py-2 text-center">
@@ -270,6 +268,6 @@ function Spine({ book, theme, shelfHeight, delay, onClick }: SpineProps) {
         )}
       </span>
       <span className="h-[2px] w-full" style={{ background: theme.accentLine }} />
-    </motion.button>
+    </button>
   );
 }

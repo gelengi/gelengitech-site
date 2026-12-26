@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BookPlus, LayoutGrid, Library, List, RefreshCw, SearchX, SlidersHorizontal, WifiOff, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Book, BookInput, ReadingStatus } from './types';
 import { nextStatus } from './types';
 import { ApiRequestError, createDbClient } from './services/db';
-import { PREF_KEYS, loadConfig, readJsonStorage, saveConfig, writeJsonStorage, type AppConfig } from './services/config';
+import { PREF_KEYS, loadCachedBooks, loadConfig, saveCachedBooks, readJsonStorage, saveConfig, writeJsonStorage, type AppConfig } from './services/config';
 import { EMPTY_FILTERS, applyFilters, distinctValues, isFiltersEmpty, type Filters, type SavedFilter } from './lib/filters';
 import { backupPhotos } from './lib/exports';
 import { Header } from './components/Header';
@@ -11,14 +11,18 @@ import { Sidebar } from './components/Sidebar';
 import { BookCard } from './components/BookCard';
 import { LibraryView, SHELF_THEMES, type ShelfThemeId } from './components/LibraryView';
 import { ListView } from './components/ListView';
-import { UploadModal } from './components/UploadModal';
-import { BulkUploadModal } from './components/BulkUploadModal';
-import { SettingsModal } from './components/SettingsModal';
+import { LibraryHall } from './components/LibraryHall';
 import { BookDetailModal } from './components/BookDetailModal';
 import { BulkBar } from './components/BulkBar';
 import { ConfirmDialog, Modal, errorMessage, useToast } from './components/ui';
 
-type ViewMode = 'grid' | 'list';
+// Yalnızca sahibin kullandığı pencereler ziyaretçiye indirilmez
+const UploadModal = lazy(() => import('./components/UploadModal').then((module) => ({ default: module.UploadModal })));
+const BulkUploadModal = lazy(() => import('./components/BulkUploadModal').then((module) => ({ default: module.BulkUploadModal })));
+const SettingsModal = lazy(() => import('./components/SettingsModal').then((module) => ({ default: module.SettingsModal })));
+
+const VIEW_MODES = ['library', 'grid', 'list'] as const;
+type ViewMode = (typeof VIEW_MODES)[number];
 
 const ZOOM_MIN = 0.75;
 const ZOOM_MAX = 1.5;
@@ -70,7 +74,7 @@ export default function App() {
   );
 
   // ------------------------------------------------------------ veriler
-  const [books, setBooks] = useState<Book[]>([]);
+  const [books, setBooks] = useState<Book[]>(() => loadCachedBooks(config.apiBase));
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
@@ -78,17 +82,20 @@ export default function App() {
     setLoading(true);
     setLoadError('');
     try {
-      setBooks(await db.listBooks());
+      const list = await db.listBooks();
+      setBooks(list);
+      saveCachedBooks(config.apiBase, list);
     } catch (error) {
       setLoadError(errorMessage(error));
     } finally {
       setLoading(false);
     }
-  }, [db]);
+  }, [db, config.apiBase]);
 
+  // Giriş/çıkışta da yenilenir: alış bilgisi ve notlar yalnızca sahibe gelir
   useEffect(() => {
     void loadBooks();
-  }, [loadBooks]);
+  }, [loadBooks, canEdit]);
 
   // Kayıtlı oturum hâlâ geçerli mi?
   useEffect(() => {
@@ -129,8 +136,12 @@ export default function App() {
   };
 
   // ------------------------------------------------------------ görünüm tercihleri
-  const [viewMode, setViewMode] = useState<ViewMode>(() => (readJsonStorage<string>(PREF_KEYS.viewMode, 'grid') === 'list' ? 'list' : 'grid'));
-  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    const stored = readJsonStorage<string>(PREF_KEYS.viewMode, 'library');
+    return VIEW_MODES.find((mode) => mode === stored) ?? 'library';
+  });
+  // WebGL açılamayan cihazlarda 3B kitaplığın yerini düz raf alır
+  const [flatShelf, setFlatShelf] = useState(false);
   const [shelfTheme, setShelfTheme] = useState<ShelfThemeId>(() => {
     const stored = readJsonStorage<string>(PREF_KEYS.shelfTheme, 'classic');
     return stored in SHELF_THEMES ? (stored as ShelfThemeId) : 'classic';
@@ -140,10 +151,10 @@ export default function App() {
     return typeof stored === 'number' && stored >= ZOOM_MIN && stored <= ZOOM_MAX ? stored : 1;
   });
 
-  const changeView = (mode: ViewMode) => {
+  const changeView = useCallback((mode: ViewMode) => {
     setViewMode(mode);
     writeJsonStorage(PREF_KEYS.viewMode, mode);
-  };
+  }, []);
   const changeZoom = (delta: number) => {
     const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round((zoom + delta) / ZOOM_STEP) * ZOOM_STEP));
     setZoom(next);
@@ -233,6 +244,9 @@ export default function App() {
   const [backupBusy, setBackupBusy] = useState(false);
 
   const openDetail = useCallback((book: Book) => setDetailId(book.id), []);
+  const closeShelf = useCallback(() => changeView('grid'), [changeView]);
+  const fallBackToFlatShelf = useCallback(() => setFlatShelf(true), []);
+  const hallCover = useCallback((book: Book, small: boolean) => db.coverUrl(book, small ? 'thumb' : 'full'), [db]);
   const openEditor = useCallback((book: Book | null) => {
     setDetailId(null);
     setEditor({ open: true, book });
@@ -297,7 +311,7 @@ export default function App() {
     }
     setBackupBusy(true);
     try {
-      const { photos, failed } = await backupPhotos(books, db.coverUrl);
+      const { photos, failed } = await backupPhotos(books, (book) => db.coverUrl(book));
       toast.success(`${photos} kapak fotoğrafı yedeklendi${failed ? ` (${failed} indirilemedi)` : ''}`);
     } catch (error) {
       toast.error(`Yedek oluşturulamadı: ${errorMessage(error)}`);
@@ -318,8 +332,46 @@ export default function App() {
     <Sidebar books={books} filters={filters} onChange={setFilters} savedFilters={savedFilters} onSaveFilter={saveFilter} onDeleteFilter={deleteFilter} />
   );
 
+  const inLibrary = viewMode === 'library';
+  const showSkeleton = loading && books.length === 0;
+  const hallReady = inLibrary && !flatShelf && books.length > 0;
+  const anyModalOpen = detailId !== null || editor.open || bulkOpen || settingsOpen || toDelete !== null || filtersOpen;
+
+  const toolbar = (
+    <div className={`flex flex-wrap items-center gap-2 ${hallReady ? '' : 'mb-5'}`}>
+      <div className="flex rounded-lg border border-line bg-white p-0.5" role="tablist" aria-label="Görünüm">
+        <ViewTab active={inLibrary} onClick={() => changeView('library')} icon={<Library size={15} />} label="Kitaplık" />
+        <ViewTab active={viewMode === 'grid'} onClick={() => changeView('grid')} icon={<LayoutGrid size={15} />} label="Kapaklar" />
+        <ViewTab active={viewMode === 'list'} onClick={() => changeView('list')} icon={<List size={15} />} label="Liste" />
+      </div>
+
+      <button type="button" className={`btn-secondary h-9 px-3 ${hallReady ? '' : 'lg:hidden'}`} onClick={() => setFiltersOpen(true)}>
+        <SlidersHorizontal size={15} />
+        <span className="max-[430px]:sr-only">Filtreler</span>
+        {!isFiltersEmpty(filters) && <span className="h-1.5 w-1.5 rounded-full bg-reading" />}
+      </button>
+
+      <p className="ml-1 text-sm text-muted">
+        {showSkeleton ? 'Yükleniyor…' : filtering ? `${visibleBooks.length} / ${books.length} kitap` : `${books.length} kitap`}
+        {loadError && books.length > 0 && <span title={loadError}> · güncellenemedi</span>}
+      </p>
+
+      {viewMode === 'grid' && (
+        <div className="ml-auto flex items-center gap-0.5 rounded-lg border border-line bg-white p-0.5">
+          <button type="button" className="icon-btn h-8 w-8" onClick={() => changeZoom(-ZOOM_STEP)} disabled={zoom <= ZOOM_MIN} aria-label="Küçült" title="Küçült">
+            <ZoomOut size={16} />
+          </button>
+          <span className="w-11 text-center text-xs tabular-nums text-muted">{Math.round(zoom * 100)}%</span>
+          <button type="button" className="icon-btn h-8 w-8" onClick={() => changeZoom(ZOOM_STEP)} disabled={zoom >= ZOOM_MAX} aria-label="Büyüt" title="Büyüt">
+            <ZoomIn size={16} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   return (
-    <div className="min-h-dvh">
+    <div className={hallReady ? 'flex h-dvh flex-col overflow-hidden' : 'min-h-dvh'}>
       <Header
         search={search}
         onSearchChange={setSearch}
@@ -331,113 +383,105 @@ export default function App() {
         onSettings={() => setSettingsOpen(true)}
       />
 
-      <div className="mx-auto flex max-w-[1600px] gap-8 px-4 pb-28 pt-5 sm:px-6">
-        <aside className="hidden w-[272px] shrink-0 lg:block">
-          <div className="scrollbar-thin sticky top-[88px] max-h-[calc(100dvh-104px)] overflow-y-auto pb-6 pr-1">{sidebar}</div>
-        </aside>
+      {hallReady ? (
+        <main className="flex min-h-0 flex-1 flex-col">
+          <div className="border-b border-line px-4 py-2 sm:px-6">{toolbar}</div>
+          <div className="min-h-0 flex-1">
+            <LibraryHall
+              books={books}
+              matches={filtering ? visibleBooks : null}
+              theme={shelfTheme}
+              canEdit={canEdit}
+              suspended={anyModalOpen}
+              coverUrl={hallCover}
+              onThemeChange={changeShelfTheme}
+              onEdit={openEditor}
+              onDelete={askDelete}
+              onCycleStatus={cycleStatus}
+              onUnsupported={fallBackToFlatShelf}
+            />
+          </div>
+        </main>
+      ) : (
+        <div className="mx-auto flex max-w-[1600px] gap-8 px-4 pb-28 pt-5 sm:px-6">
+          <aside className="hidden w-[272px] shrink-0 lg:block">
+            <div className="scrollbar-thin sticky top-[88px] max-h-[calc(100dvh-104px)] overflow-y-auto pb-6 pr-1">{sidebar}</div>
+          </aside>
 
-        <main className="min-w-0 flex-1">
-          {/* Araç çubuğu */}
-          <div className="mb-5 flex flex-wrap items-center gap-2">
-            <div className="flex rounded-lg border border-line bg-white p-0.5" role="tablist" aria-label="Görünüm">
-              <ViewTab active={viewMode === 'grid'} onClick={() => changeView('grid')} icon={<LayoutGrid size={15} />} label="Grid" />
-              <ViewTab active={false} onClick={() => setLibraryOpen(true)} icon={<Library size={15} />} label="Raf" />
-              <ViewTab active={viewMode === 'list'} onClick={() => changeView('list')} icon={<List size={15} />} label="Liste" />
-            </div>
+          <main className="min-w-0 flex-1">
+            {toolbar}
 
-            <button type="button" className="btn-secondary h-9 px-3 lg:hidden" onClick={() => setFiltersOpen(true)}>
-              <SlidersHorizontal size={15} />
-              Filtreler
-              {!isFiltersEmpty(filters) && <span className="h-1.5 w-1.5 rounded-full bg-reading" />}
-            </button>
-
-            <p className="ml-1 text-sm text-muted">
-              {loading ? 'Yükleniyor…' : filtering ? `${visibleBooks.length} / ${books.length} kitap` : `${books.length} kitap`}
-            </p>
-
-            {viewMode === 'grid' && (
-              <div className="ml-auto flex items-center gap-0.5 rounded-lg border border-line bg-white p-0.5">
-                <button type="button" className="icon-btn h-8 w-8" onClick={() => changeZoom(-ZOOM_STEP)} disabled={zoom <= ZOOM_MIN} aria-label="Küçült" title="Küçült">
-                  <ZoomOut size={16} />
-                </button>
-                <span className="w-11 text-center text-xs tabular-nums text-muted">{Math.round(zoom * 100)}%</span>
-                <button type="button" className="icon-btn h-8 w-8" onClick={() => changeZoom(ZOOM_STEP)} disabled={zoom >= ZOOM_MAX} aria-label="Büyüt" title="Büyüt">
-                  <ZoomIn size={16} />
-                </button>
+            {/* İçerik */}
+            {showSkeleton ? (
+              <GridSkeleton zoom={zoom} />
+            ) : loadError && books.length === 0 ? (
+              <EmptyState
+                icon={<WifiOff size={28} />}
+                title="Kitaplık yüklenemedi"
+                text={loadError}
+                action={
+                  <button type="button" className="btn-primary" onClick={() => void loadBooks()}>
+                    <RefreshCw size={15} />
+                    Tekrar Dene
+                  </button>
+                }
+              />
+            ) : books.length === 0 ? (
+              <EmptyState
+                icon={<BookPlus size={28} />}
+                title="Kitaplık henüz boş"
+                text={canEdit ? 'İlk kitabınızı ekleyin — ön kapağın fotoğrafı yeterli.' : 'Burada henüz kitap yok. Yakında raflar dolacak.'}
+                action={
+                  canEdit ? (
+                    <button type="button" className="btn-primary" onClick={() => openEditor(null)}>
+                      <BookPlus size={15} />
+                      İlk Kitabı Ekle
+                    </button>
+                  ) : undefined
+                }
+              />
+            ) : visibleBooks.length === 0 ? (
+              <EmptyState
+                icon={<SearchX size={28} />}
+                title="Eşleşen kitap yok"
+                text="Arama veya filtreleri değiştirmeyi deneyin."
+                action={
+                  <button type="button" className="btn-secondary" onClick={resetAll}>
+                    Filtreleri Sıfırla
+                  </button>
+                }
+              />
+            ) : viewMode === 'list' ? (
+              <ListView books={visibleBooks} canEdit={canEdit} selectedIds={selectedIds} onToggleSelect={toggleSelect} onToggleSelectAll={toggleSelectAll} onOpen={openDetail} />
+            ) : (
+              <div className="grid gap-x-5 gap-y-7" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${Math.round(150 * zoom)}px, 1fr))` }}>
+                {visibleBooks.map((book) => (
+                  <BookCard
+                    key={book.id}
+                    book={book}
+                    coverSrc={db.coverUrl(book, 'thumb')}
+                    canEdit={canEdit}
+                    selected={selectedIds.has(book.id)}
+                    statusBusy={statusBusy.has(book.id)}
+                    onOpen={openDetail}
+                    onEdit={openEditor}
+                    onDelete={askDelete}
+                    onToggleSelect={toggleSelect}
+                    onCycleStatus={cycleStatus}
+                  />
+                ))}
               </div>
             )}
-          </div>
+          </main>
+        </div>
+      )}
 
-          {/* İçerik */}
-          {loading ? (
-            <GridSkeleton zoom={zoom} />
-          ) : loadError ? (
-            <EmptyState
-              icon={<WifiOff size={28} />}
-              title="Kitaplık yüklenemedi"
-              text={loadError}
-              action={
-                <button type="button" className="btn-primary" onClick={() => void loadBooks()}>
-                  <RefreshCw size={15} />
-                  Tekrar Dene
-                </button>
-              }
-            />
-          ) : books.length === 0 ? (
-            <EmptyState
-              icon={<BookPlus size={28} />}
-              title="Kitaplık henüz boş"
-              text={canEdit ? 'İlk kitabınızı ekleyin — arka kapaktaki barkodun fotoğrafı yeterli.' : 'Burada henüz kitap yok. Yakında raflar dolacak.'}
-              action={
-                canEdit ? (
-                  <button type="button" className="btn-primary" onClick={() => openEditor(null)}>
-                    <BookPlus size={15} />
-                    İlk Kitabı Ekle
-                  </button>
-                ) : undefined
-              }
-            />
-          ) : visibleBooks.length === 0 ? (
-            <EmptyState
-              icon={<SearchX size={28} />}
-              title="Eşleşen kitap yok"
-              text="Arama veya filtreleri değiştirmeyi deneyin."
-              action={
-                <button type="button" className="btn-secondary" onClick={resetAll}>
-                  Filtreleri Sıfırla
-                </button>
-              }
-            />
-          ) : viewMode === 'list' ? (
-            <ListView books={visibleBooks} canEdit={canEdit} selectedIds={selectedIds} onToggleSelect={toggleSelect} onToggleSelectAll={toggleSelectAll} onOpen={openDetail} />
-          ) : (
-            <div className="grid gap-x-5 gap-y-7" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${Math.round(150 * zoom)}px, 1fr))` }}>
-              {visibleBooks.map((book) => (
-                <BookCard
-                  key={book.id}
-                  book={book}
-                  coverSrc={db.coverUrl(book)}
-                  canEdit={canEdit}
-                  selected={selectedIds.has(book.id)}
-                  statusBusy={statusBusy.has(book.id)}
-                  onOpen={openDetail}
-                  onEdit={openEditor}
-                  onDelete={askDelete}
-                  onToggleSelect={toggleSelect}
-                  onCycleStatus={cycleStatus}
-                />
-              ))}
-            </div>
-          )}
-        </main>
-      </div>
-
-      {/* Mobil filtre paneli */}
+      {/* Filtre paneli (telefon ve 3B kitaplık) */}
       <Modal open={filtersOpen} onClose={() => setFiltersOpen(false)} title="Filtreler" subtitle={`${visibleBooks.length} kitap gösteriliyor`}>
         <div className="px-5 py-5">{sidebar}</div>
       </Modal>
 
-      <LibraryView open={libraryOpen} books={visibleBooks} theme={shelfTheme} onThemeChange={changeShelfTheme} onClose={() => setLibraryOpen(false)} onOpenBook={openDetail} />
+      <LibraryView open={inLibrary && flatShelf} suspended={anyModalOpen} books={visibleBooks} theme={shelfTheme} onThemeChange={changeShelfTheme} onClose={closeShelf} onOpenBook={openDetail} />
 
       <BookDetailModal
         book={detailBook}
@@ -450,7 +494,7 @@ export default function App() {
       />
 
       {canEdit && (
-        <>
+        <Suspense fallback={null}>
           <UploadModal
             open={editor.open}
             book={editor.book}
@@ -464,7 +508,7 @@ export default function App() {
           />
           <BulkUploadModal open={bulkOpen} library={books} remote={db.lookup} recognize={db.recognize} onClose={() => setBulkOpen(false)} onSave={saveBulkBook} />
           <BulkBar count={selectedIds.size} busy={bulkBusy} onSetStatus={(status) => void bulkSetStatus(status)} onClear={() => setSelectedIds(new Set())} />
-        </>
+        </Suspense>
       )}
 
       <ConfirmDialog
@@ -482,7 +526,9 @@ export default function App() {
         onCancel={() => setToDelete(null)}
       />
 
-      <SettingsModal open={settingsOpen} config={config} canEdit={canEdit} onClose={() => setSettingsOpen(false)} onSave={updateConfig} onLogin={login} onLogout={() => logout('Çıkış yapıldı')} checkKey={db.recognizeStatus} />
+      <Suspense fallback={null}>
+        {settingsOpen && <SettingsModal open={settingsOpen} config={config} canEdit={canEdit} onClose={() => setSettingsOpen(false)} onSave={updateConfig} onLogin={login} onLogout={() => logout('Çıkış yapıldı')} checkKey={db.recognizeStatus} />}
+      </Suspense>
     </div>
   );
 }
