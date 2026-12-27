@@ -1,13 +1,16 @@
 // Tekli kitap ekleme / düzenleme — ön kapak fotoğrafından (Claude / OCR) bilgi çıkarma + çevrimiçi arama
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Camera, ImagePlus, ScanSearch, Search, Star, Trash2, Wand2 } from 'lucide-react';
-import type { Book, BookDetails, BookInput, ReadingStatus } from '../types';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Camera, CopyCheck, ImagePlus, ScanSearch, Search, Star, Trash2, Wand2 } from 'lucide-react';
+import type { Book, BookDetails, BookInput, DuplicateMatch, ReadingStatus } from '../types';
 import { READING_STATUSES } from '../types';
 import { DEFAULT_GENRES } from '../lib/genres';
+import { createDuplicateIndex } from '../lib/duplicates';
 import { analyzeBookPhotos, searchBooks, type AnalysisStep, type CoverRecognizer, type RemoteSearch } from '../services/bookLookup';
+import { DuplicateBookError } from '../services/db';
 import { compressImage } from '../services/image';
 import { BookCover } from './BookCover';
+import { DuplicateDialog } from './DuplicateDialog';
 import { Modal, Spinner, errorMessage } from './ui';
 
 interface Photo {
@@ -60,11 +63,14 @@ interface UploadModalProps {
   library: readonly Book[];
   remote: RemoteSearch | null;
   recognize: CoverRecognizer | null;
+  coverUrl: (book: Book) => string;
   onClose: () => void;
   onSubmit: (input: BookInput, bookId: number | null) => Promise<void>;
+  /** Yeni kaydı ekler, ardından eski kaydı siler */
+  onReplace: (input: BookInput, existing: Book, fill: boolean) => Promise<void>;
 }
 
-export function UploadModal({ open, book, existingCoverSrc, genres, library, remote, recognize, onClose, onSubmit }: UploadModalProps) {
+export function UploadModal({ open, book, existingCoverSrc, genres, library, remote, recognize, coverUrl, onClose, onSubmit, onReplace }: UploadModalProps) {
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [coverIndex, setCoverIndex] = useState(0);
@@ -76,6 +82,7 @@ export function UploadModal({ open, book, existingCoverSrc, genres, library, rem
   const [searching, setSearching] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [conflict, setConflict] = useState<{ input: BookInput; matches: readonly DuplicateMatch[] } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const photosRef = useRef<Photo[]>([]);
@@ -109,6 +116,7 @@ export function UploadModal({ open, book, existingCoverSrc, genres, library, rem
     setMessage(null);
     setResults([]);
     setError('');
+    setConflict(null);
   }, [open, book]);
 
   // Önizleme URL'lerini serbest bırak
@@ -199,39 +207,72 @@ export function UploadModal({ open, book, existingCoverSrc, genres, library, rem
     }
   };
 
+  // Yazarken/kapak okununca haber verir; kaydederken sunucu ayrıca güncel listeyle kontrol eder
+  const duplicateIndex = useMemo(() => (open && !book ? createDuplicateIndex(library) : null), [open, book, library]);
+  const liveMatches = useMemo(
+    () =>
+      duplicateIndex?.find({
+        title: form.title,
+        author: form.author,
+        publisher: form.publisher,
+        publicationYear: form.publicationYear ? Number.parseInt(form.publicationYear, 10) : null,
+      }) ?? [],
+    [duplicateIndex, form.title, form.author, form.publisher, form.publicationYear],
+  );
+
+  const buildInput = async (): Promise<BookInput> => {
+    const input: BookInput = {
+      title: form.title.trim(),
+      author: form.author.trim(),
+      publisher: form.publisher.trim(),
+      pageCount: form.pageCount ? Number.parseInt(form.pageCount, 10) || 0 : 0,
+      genre: form.genre.trim(),
+      status: form.status,
+      notes: form.notes,
+      purchaseDate: form.purchaseDate || null,
+      purchasePlace: form.purchasePlace.trim(),
+      readingNote: form.readingNote.trim(),
+      publicationYear: form.publicationYear ? Number.parseInt(form.publicationYear, 10) : null,
+    };
+    const coverPhoto = photos[coverIndex];
+    if (coverMode === 'photo' && coverPhoto) input.image = await compressImage(coverPhoto.file);
+    else if (coverMode === 'online' && onlineCover) input.coverUrl = onlineCover;
+    else if (coverMode === 'none' && book?.imageUrl) input.image = null;
+    return input;
+  };
+
+  /** Hata pencerede gösterilir; mükerrer kayıt hata değil, karar penceresi açar */
+  const run = async (action: () => Promise<void>) => {
+    setSaving(true);
+    setError('');
+    try {
+      await action();
+    } catch (err) {
+      if (err instanceof DuplicateBookError && conflict === null) return err;
+      setError(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+    return null;
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!form.title.trim()) {
       setError('Kitap adı zorunludur.');
       return;
     }
-    setSaving(true);
-    setError('');
-    try {
-      const input: BookInput = {
-        title: form.title.trim(),
-        author: form.author.trim(),
-        publisher: form.publisher.trim(),
-        pageCount: form.pageCount ? Number.parseInt(form.pageCount, 10) || 0 : 0,
-        genre: form.genre.trim(),
-        status: form.status,
-        notes: form.notes,
-        purchaseDate: form.purchaseDate || null,
-        purchasePlace: form.purchasePlace.trim(),
-        readingNote: form.readingNote.trim(),
-        publicationYear: form.publicationYear ? Number.parseInt(form.publicationYear, 10) : null,
-      };
-      const coverPhoto = photos[coverIndex];
-      if (coverMode === 'photo' && coverPhoto) input.image = await compressImage(coverPhoto.file);
-      else if (coverMode === 'online' && onlineCover) input.coverUrl = onlineCover;
-      else if (coverMode === 'none' && book?.imageUrl) input.image = null;
-      await onSubmit(input, book?.id ?? null);
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+    const built: { input?: BookInput } = {};
+    const duplicate = await run(async () => {
+      const input = await buildInput();
+      built.input = input;
+      if (book) await onSubmit(input, book.id);
+      else await onSubmit({ ...input, onDuplicate: 'ask' }, null);
+    });
+    if (duplicate && built.input) setConflict({ input: built.input, matches: duplicate.duplicates });
   };
+
+  const compareNow = () => run(async () => setConflict({ input: await buildInput(), matches: liveMatches }));
 
   const genreOptions = [...new Set([...genres, ...DEFAULT_GENRES])];
   // Daha önce girilen yerler öneri olarak gelir (aynı kitapçıyı tekrar yazmamak için)
@@ -241,6 +282,7 @@ export function UploadModal({ open, book, existingCoverSrc, genres, library, rem
     coverMode === 'photo' ? (photos[coverIndex]?.preview ?? '') : coverMode === 'online' ? onlineCover : coverMode === 'existing' ? existingCoverSrc : '';
 
   return (
+    <>
     <Modal
       open={open}
       onClose={onClose}
@@ -373,6 +415,21 @@ export function UploadModal({ open, book, existingCoverSrc, genres, library, rem
             </div>
           )}
 
+          {liveMatches[0] && !step && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-[#ecd7ad] bg-[#fbf3e4] px-3 py-2.5 text-sm" role="status">
+              <CopyCheck size={16} className="shrink-0 text-reading" />
+              <span className="min-w-0 flex-1 basis-48">
+                {liveMatches[0].kind === 'same' ? 'Bu kitap zaten kitaplığında: ' : 'Benzer bir kayıt var: '}
+                <strong className="font-serif">{liveMatches[0].book.title}</strong>
+                {liveMatches[0].book.publisher && ` · ${liveMatches[0].book.publisher}`}
+                {liveMatches[0].reasons.length > 0 && ` (${liveMatches[0].reasons.join(', ').toLocaleLowerCase('tr')})`}
+              </span>
+              <button type="button" className="btn-secondary h-8 px-2.5 text-[13px]" onClick={() => void compareNow()} disabled={busy}>
+                Karşılaştır
+              </button>
+            </div>
+          )}
+
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block sm:col-span-2">
               <span className="label">Kitap Adı *</span>
@@ -490,6 +547,31 @@ export function UploadModal({ open, book, existingCoverSrc, genres, library, rem
         </div>
       </form>
     </Modal>
+
+    <DuplicateDialog
+      input={open ? (conflict?.input ?? null) : null}
+      newCoverSrc={previewSrc}
+      matches={conflict?.matches ?? []}
+      coverUrl={coverUrl}
+      busy={saving}
+      error={error}
+      onClose={() => {
+        setConflict(null);
+        setError('');
+      }}
+      onSkip={onClose}
+      onAdd={() =>
+        void run(async () => {
+          if (conflict) await onSubmit({ ...conflict.input, onDuplicate: 'add' }, null);
+        })
+      }
+      onReplace={(existing, fill) =>
+        void run(async () => {
+          if (conflict) await onReplace(conflict.input, existing, fill);
+        })
+      }
+    />
+    </>
   );
 }
 

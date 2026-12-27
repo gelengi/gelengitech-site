@@ -1,11 +1,14 @@
 // Toplu fotoğraf yükleme — her fotoğraf bir kitabın ön kapağı; kuyruk sırayla analiz edilir
 
-import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, Clock, ImagePlus, Save, Trash2, UploadCloud } from 'lucide-react';
-import type { Book, BookDetails, BookInput, ReadingStatus } from '../types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle2, Clock, CopyCheck, ImagePlus, Save, Trash2, UploadCloud } from 'lucide-react';
+import type { Book, BookDetails, BookInput, DuplicateMatch, ReadingStatus } from '../types';
 import { READING_STATUSES } from '../types';
 import { analyzeBookPhotos, type CoverRecognizer, type RemoteSearch } from '../services/bookLookup';
+import { createDuplicateIndex } from '../lib/duplicates';
+import { DuplicateBookError } from '../services/db';
 import { compressImage } from '../services/image';
+import { DuplicateDialog } from './DuplicateDialog';
 import { Modal, Spinner, errorMessage } from './ui';
 
 type QueueStatus = 'pending' | 'processing' | 'completed' | 'error' | 'saving' | 'saved';
@@ -25,6 +28,8 @@ interface QueueItem {
   onlineCover?: string;
   candidates: BookDetails[];
   useOnlineCover: boolean;
+  /** Kaydederken sunucunun bulduğu eşleşmeler (sayfa açıldıktan sonra eklenenler dahil) */
+  serverMatches?: readonly DuplicateMatch[];
 }
 
 interface BulkUploadModalProps {
@@ -33,17 +38,23 @@ interface BulkUploadModalProps {
   remote: RemoteSearch | null;
   recognize: CoverRecognizer | null;
   onClose: () => void;
+  coverUrl: (book: Book) => string;
   onSave: (input: BookInput) => Promise<void>;
+  /** Yeni kaydı ekler, ardından eski kaydı siler */
+  onReplace: (input: BookInput, existing: Book, fill: boolean) => Promise<void>;
 }
 
 const MAX_FILES = 60;
 
-export function BulkUploadModal({ open, library, remote, recognize, onClose, onSave }: BulkUploadModalProps) {
+export function BulkUploadModal({ open, library, remote, recognize, onClose, coverUrl, onSave, onReplace }: BulkUploadModalProps) {
   const [items, setItems] = useState<QueueItem[]>([]);
   const [defaultStatus, setDefaultStatus] = useState<ReadingStatus>('Okunmadı');
   const [running, setRunning] = useState(false);
   const [savingAll, setSavingAll] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [conflict, setConflict] = useState<{ item: QueueItem; input: BookInput; matches: readonly DuplicateMatch[] } | null>(null);
+  const [deciding, setDeciding] = useState(false);
+  const [decisionError, setDecisionError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const itemsRef = useRef<QueueItem[]>([]);
   itemsRef.current = items;
@@ -58,7 +69,17 @@ export function BulkUploadModal({ open, library, remote, recognize, onClose, onS
     itemsRef.current.forEach((item) => URL.revokeObjectURL(item.preview));
     setItems([]);
     setRunning(false);
+    setConflict(null);
   }, [open]);
+
+  const duplicateIndex = useMemo(() => (open ? createDuplicateIndex(library) : null), [open, library]);
+  const indexRef = useRef(duplicateIndex);
+  indexRef.current = duplicateIndex;
+  /** Kayda hazır bir satırın kitaplıktaki eşleşmeleri; karar verilmeden kaydedilmez */
+  const matchesOf = (item: QueueItem): readonly DuplicateMatch[] => {
+    if (item.status !== 'completed' && item.status !== 'error') return [];
+    return item.serverMatches ?? indexRef.current?.find(item) ?? [];
+  };
 
   const update = (id: string, patch: Partial<QueueItem>) => setItems((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
 
@@ -146,6 +167,22 @@ export function BulkUploadModal({ open, library, remote, recognize, onClose, onS
     });
   };
 
+  const buildInput = async (item: QueueItem): Promise<BookInput> => {
+    const input: BookInput = {
+      title: item.title.trim(),
+      author: item.author.trim(),
+      publisher: item.publisher.trim(),
+      pageCount: item.pageCount,
+      genre: item.genre,
+      status: defaultStatus,
+      notes: '',
+      publicationYear: item.publicationYear ?? null,
+    };
+    if (item.useOnlineCover && item.onlineCover) input.coverUrl = item.onlineCover;
+    else input.image = await compressImage(item.file);
+    return input;
+  };
+
   const saveItem = async (item: QueueItem): Promise<boolean> => {
     if (!item.title.trim()) {
       update(item.id, { message: 'Kaydetmek için kitap adı yazın' });
@@ -153,22 +190,14 @@ export function BulkUploadModal({ open, library, remote, recognize, onClose, onS
     }
     update(item.id, { status: 'saving' });
     try {
-      const input: BookInput = {
-        title: item.title.trim(),
-        author: item.author.trim(),
-        publisher: item.publisher.trim(),
-        pageCount: item.pageCount,
-        genre: item.genre,
-        status: defaultStatus,
-        notes: '',
-        publicationYear: item.publicationYear ?? null,
-      };
-      if (item.useOnlineCover && item.onlineCover) input.coverUrl = item.onlineCover;
-      else input.image = await compressImage(item.file);
-      await onSave(input);
+      await onSave({ ...(await buildInput(item)), onDuplicate: 'ask' });
       update(item.id, { status: 'saved', message: 'Kitaplığa eklendi' });
       return true;
     } catch (error) {
+      if (error instanceof DuplicateBookError) {
+        update(item.id, { status: 'completed', message: 'Kaydedilmedi, kararını bekliyor', serverMatches: error.duplicates });
+        return false;
+      }
       update(item.id, { status: item.onlineCover || item.title ? 'completed' : 'error', message: `Kaydedilemedi: ${errorMessage(error)}` });
       return false;
     }
@@ -178,21 +207,47 @@ export function BulkUploadModal({ open, library, remote, recognize, onClose, onS
     setSavingAll(true);
     try {
       for (const item of itemsRef.current) {
-        if (item.status === 'completed' || (item.status === 'error' && item.title.trim())) await saveItem(item);
+        if (isReady(item) && matchesOf(item).length === 0) await saveItem(item);
       }
     } finally {
       setSavingAll(false);
     }
   };
 
+  const compare = async (item: QueueItem) => {
+    setDecisionError('');
+    try {
+      setConflict({ item, input: await buildInput(item), matches: matchesOf(item) });
+    } catch (error) {
+      update(item.id, { message: errorMessage(error) });
+    }
+  };
+
+  const decide = async (action: (current: NonNullable<typeof conflict>) => Promise<void>, message: string) => {
+    if (!conflict) return;
+    setDeciding(true);
+    setDecisionError('');
+    try {
+      await action(conflict);
+      update(conflict.item.id, { status: 'saved', message, serverMatches: undefined });
+      setConflict(null);
+    } catch (error) {
+      setDecisionError(errorMessage(error));
+    } finally {
+      setDeciding(false);
+    }
+  };
+
   const counts = {
     total: items.length,
     done: items.filter((item) => item.status !== 'pending' && item.status !== 'processing').length,
-    ready: items.filter((item) => item.status === 'completed' || (item.status === 'error' && item.title.trim())).length,
+    ready: items.filter((item) => isReady(item) && matchesOf(item).length === 0).length,
+    waiting: items.filter((item) => isReady(item) && matchesOf(item).length > 0).length,
     saved: items.filter((item) => item.status === 'saved').length,
   };
 
   return (
+    <>
     <Modal
       open={open}
       onClose={onClose}
@@ -266,9 +321,26 @@ export function BulkUploadModal({ open, library, remote, recognize, onClose, onS
               {running && <Spinner size={14} className="text-muted" />}
             </div>
 
+            {counts.waiting > 0 && (
+              <p className="flex items-start gap-2 rounded-lg border border-[#ecd7ad] bg-[#fbf3e4] px-3 py-2.5 text-sm" role="status">
+                <CopyCheck size={16} className="mt-0.5 shrink-0 text-reading" />
+                {counts.waiting} kitap zaten kayıtlı görünüyor. “Tümünü Kaydet” bunları atlar; her biri için karşılaştırıp karar verebilirsin.
+              </p>
+            )}
+
             <ul className="grid gap-3 lg:grid-cols-2">
               {items.map((item) => (
-                <QueueRow key={item.id} item={item} onChange={(patch) => update(item.id, patch)} onRemove={() => remove(item.id)} onSave={() => void saveItem(item)} disabled={savingAll} />
+                <QueueRow
+                  key={item.id}
+                  item={item}
+                  match={matchesOf(item)[0]}
+                  // Bilgi değişince sunucunun önceki yanıtı geçersiz kalır, eşleşme yeniden aranır
+                  onChange={(patch) => update(item.id, { serverMatches: undefined, ...patch })}
+                  onRemove={() => remove(item.id)}
+                  onSave={() => void saveItem(item)}
+                  onCompare={() => void compare(item)}
+                  disabled={savingAll}
+                />
               ))}
             </ul>
           </>
@@ -282,18 +354,41 @@ export function BulkUploadModal({ open, library, remote, recognize, onClose, onS
         )}
       </div>
     </Modal>
+
+    <DuplicateDialog
+      input={open ? (conflict?.input ?? null) : null}
+      newCoverSrc={conflict ? (conflict.item.useOnlineCover && conflict.item.onlineCover ? conflict.item.onlineCover : conflict.item.preview) : ''}
+      matches={conflict?.matches ?? []}
+      coverUrl={coverUrl}
+      busy={deciding}
+      error={decisionError}
+      onClose={() => setConflict(null)}
+      onSkip={() => {
+        if (conflict) remove(conflict.item.id);
+        setConflict(null);
+      }}
+      onAdd={() => void decide((current) => onSave({ ...current.input, onDuplicate: 'add' }), 'Kitaplığa eklendi')}
+      onReplace={(existing, fill) => void decide((current) => onReplace(current.input, existing, fill), 'Eklendi, eski kayıt silindi')}
+    />
+    </>
   );
+}
+
+function isReady(item: QueueItem): boolean {
+  return item.status === 'completed' || (item.status === 'error' && item.title.trim() !== '');
 }
 
 interface QueueRowProps {
   item: QueueItem;
+  match: DuplicateMatch | undefined;
   disabled: boolean;
   onChange: (patch: Partial<QueueItem>) => void;
   onRemove: () => void;
   onSave: () => void;
+  onCompare: () => void;
 }
 
-function QueueRow({ item, disabled, onChange, onRemove, onSave }: QueueRowProps) {
+function QueueRow({ item, match, disabled, onChange, onRemove, onSave, onCompare }: QueueRowProps) {
   const editable = item.status === 'completed' || item.status === 'error';
   const statusIcon = {
     pending: <Clock size={14} className="text-muted" />,
@@ -365,6 +460,13 @@ function QueueRow({ item, disabled, onChange, onRemove, onSave }: QueueRowProps)
                 ))}
               </select>
             )}
+            {match && (
+              <p className="rounded-md bg-[#fbf3e4] px-2 py-1.5 text-xs">
+                {match.kind === 'same' ? 'Zaten kayıtlı: ' : 'Benzer kayıt: '}
+                <strong className="font-medium">{[match.book.title, match.book.publisher].filter(Boolean).join(' · ')}</strong>
+                {match.reasons.length > 0 && ` (${match.reasons.join(', ').toLocaleLowerCase('tr')})`}
+              </p>
+            )}
             <div className="flex items-center justify-between gap-2 pt-0.5">
               {item.onlineCover ? (
                 <label className="flex items-center gap-1.5 text-xs text-muted">
@@ -379,10 +481,17 @@ function QueueRow({ item, disabled, onChange, onRemove, onSave }: QueueRowProps)
                   <button type="button" className="icon-btn h-8 w-8" onClick={onRemove} aria-label="Kaldır" disabled={disabled}>
                     <Trash2 size={14} />
                   </button>
-                  <button type="button" className="btn-secondary h-8 px-2.5 text-xs" onClick={onSave} disabled={disabled || !item.title.trim()}>
-                    <Save size={13} />
-                    Kaydet
-                  </button>
+                  {match ? (
+                    <button type="button" className="btn-secondary h-8 px-2.5 text-xs" onClick={onCompare} disabled={disabled}>
+                      <CopyCheck size={13} />
+                      Karşılaştır
+                    </button>
+                  ) : (
+                    <button type="button" className="btn-secondary h-8 px-2.5 text-xs" onClick={onSave} disabled={disabled || !item.title.trim()}>
+                      <Save size={13} />
+                      Kaydet
+                    </button>
+                  )}
                 </div>
               )}
             </div>

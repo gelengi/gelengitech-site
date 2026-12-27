@@ -54,10 +54,26 @@ export interface BookInput {
   image?: string | null;
   /** Çevrimiçi kapak URL'i; sunucu indirip saklar (yalnızca izinli alan adları) */
   coverUrl?: string | null;
+  /**
+   * Yalnızca POST: 'ask' → aynı veya benzer kitap kayıtlıysa eklenmez, 409 ile kayıtlar döner; 'add' → yine de eklenir.
+   * Alanı göndermeyen eski istemciler (ör. güncellenmemiş mobil uygulama) kontrolsüz ekler.
+   */
+  onDuplicate?: 'ask' | 'add';
+}
+
+/** Eklenmek istenen kitapla eşleşen kayıt */
+export interface DuplicateMatch {
+  book: Book;
+  /** same: aynı kitap; similar: aynı eserin ayrı baskısı olabilir */
+  kind: 'same' | 'similar';
+  /** Neden kesin aynı sayılmadığı (ör. "Yayınevi farklı") veya eşleşme nedeni */
+  reasons: string[];
 }
 
 export interface ApiError {
   error: string;
+  /** 409 yanıtında: kayıtlı eşleşmeler */
+  duplicates?: DuplicateMatch[];
 }
 
 export interface LoginResponse {

@@ -101,7 +101,7 @@ export function BookFacts({ book, canEdit, onEdit, onDelete, onCycleStatus }: Bo
 }
 
 /** "2026-10-16" → "16 Ekim 2026" (saat dilimi kaymasın diye yerel tarih olarak kurulur) */
-function formatDate(value: string): string {
+export function formatDate(value: string): string {
   const [year, month, day] = value.split('-').map(Number);
   if (!year || !month || !day) return value;
   return new Date(year, month - 1, day).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });

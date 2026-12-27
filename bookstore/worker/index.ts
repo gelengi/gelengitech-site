@@ -12,7 +12,9 @@ import {
   type BookInput,
   type LoginResponse,
   type ReadingStatus,
+  type DuplicateMatch,
 } from '../src/types';
+import { createDuplicateIndex } from '../src/lib/duplicates';
 
 export interface Env {
   DB: D1Database;
@@ -72,6 +74,12 @@ class HttpError extends Error {
     public readonly headers: Record<string, string> = {},
   ) {
     super(message);
+  }
+}
+
+class DuplicateError extends HttpError {
+  constructor(public readonly duplicates: DuplicateMatch[]) {
+    super(409, 'Bu kitap zaten kayıtlı görünüyor');
   }
 }
 
@@ -712,6 +720,12 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, path
       await requireAuth(request, env);
       const input = await readJson<Partial<BookInput>>(request);
       const book = validateBook(input);
+      // Başka cihazdan yeni eklenenleri de görsün diye kontrol güncel veritabanında yapılır (yanıt yalnızca sahibe gider)
+      if (input.onDuplicate === 'ask') {
+        const { results } = await env.DB.prepare(SELECT_BOOKS).all<BookRow>();
+        const duplicates = createDuplicateIndex(results.map(rowToBook)).find(book);
+        if (duplicates.length > 0) throw new DuplicateError(duplicates);
+      }
       const cover = await resolveCover(input);
       const ts = nowIso();
       const inserted = await env.DB.prepare(
@@ -817,6 +831,7 @@ export default {
       try {
         return await handleApi(request, env, ctx, url.pathname.slice(API_PREFIX.length));
       } catch (error) {
+        if (error instanceof DuplicateError) return json({ error: error.message, duplicates: error.duplicates }, error.status);
         if (error instanceof HttpError) return json({ error: error.message }, error.status, error.headers);
         console.error(error);
         return json({ error: 'Sunucu hatası' }, 500);

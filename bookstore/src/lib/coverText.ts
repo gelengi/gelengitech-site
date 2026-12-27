@@ -50,7 +50,7 @@ export function tokenize(value: string): string[] {
     .filter((token) => token.length > 0);
 }
 
-function editDistance(a: string, b: string): number {
+export function editDistance(a: string, b: string): number {
   if (a === b) return 0;
   const row = Array.from({ length: b.length + 1 }, (_, index) => index);
   for (let i = 1; i <= a.length; i++) {

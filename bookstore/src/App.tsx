@@ -6,6 +6,8 @@ import { ApiRequestError, createDbClient } from './services/db';
 import { PREF_KEYS, loadCachedBooks, loadConfig, saveCachedBooks, readJsonStorage, saveConfig, writeJsonStorage, type AppConfig } from './services/config';
 import { EMPTY_FILTERS, applyFilters, distinctValues, isFiltersEmpty, type Filters, type SavedFilter } from './lib/filters';
 import { backupPhotos } from './lib/exports';
+import { fillFromExisting } from './lib/duplicates';
+import { compressImage } from './services/image';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { BookCard } from './components/BookCard';
@@ -251,6 +253,7 @@ export default function App() {
   const closeShelf = useCallback(() => changeView('grid'), [changeView]);
   const fallBackToFlatShelf = useCallback(() => setFlatShelf(true), []);
   const hallCover = useCallback((book: Book, small: boolean) => db.coverUrl(book, small ? 'thumb' : 'full'), [db]);
+  const bookCover = useCallback((book: Book) => db.coverUrl(book), [db]);
   const openEditor = useCallback((book: Book | null) => {
     setDetailId(null);
     setEditor({ open: true, book });
@@ -287,6 +290,41 @@ export default function App() {
       if (error instanceof ApiRequestError && error.status === 401) {
         setBulkOpen(false);
         logout('Oturum süresi doldu, lütfen tekrar giriş yapın.');
+      }
+      throw error;
+    }
+  };
+
+  /** Mükerrer kayıtta "eskisini sil, yenisini ekle": önce yenisi yazılır ki arada hata olursa kitap kaybolmasın */
+  const replaceBook = async (input: BookInput, existing: Book, fill: boolean) => {
+    const next: BookInput = { ...(fill ? fillFromExisting(input, existing) : input), onDuplicate: 'add' };
+    if (fill && !next.image && !next.coverUrl && existing.imageUrl) {
+      const response = await fetch(db.coverUrl(existing));
+      if (!response.ok) throw new Error('Eski kaydın kapağı alınamadı, hiçbir şey değişmedi. Tekrar deneyin.');
+      next.image = await compressImage(await response.blob());
+    }
+    const created = await db.createBook(next);
+    setBooks((current) => [created, ...current]);
+    try {
+      await db.deleteBook(existing.id);
+      setBooks((current) => current.filter((book) => book.id !== existing.id));
+      toast.success(`“${created.title}” eklendi, eski kaydı silindi`);
+    } catch (error) {
+      toast.error(`Yeni kayıt eklendi ama eskisi silinemedi: ${errorMessage(error)}`);
+    }
+  };
+
+  /** Mükerrer kayıt penceresinden gelen değiştirme; oturum bittiyse pencereler kapanır */
+  const replaceFromModal = async (input: BookInput, existing: Book, fill: boolean) => {
+    try {
+      await replaceBook(input, existing, fill);
+      setEditor({ open: false, book: null });
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 401) {
+        setEditor({ open: false, book: null });
+        setBulkOpen(false);
+        logout('Oturum süresi doldu, lütfen tekrar giriş yapın.');
+        return;
       }
       throw error;
     }
@@ -510,9 +548,11 @@ export default function App() {
             remote={db.lookup}
             recognize={db.recognize}
             onClose={() => setEditor({ open: false, book: null })}
+            coverUrl={bookCover}
             onSubmit={submitBook}
+            onReplace={replaceFromModal}
           />
-          <BulkUploadModal open={bulkOpen} library={books} remote={db.lookup} recognize={db.recognize} onClose={() => setBulkOpen(false)} onSave={saveBulkBook} />
+          <BulkUploadModal open={bulkOpen} library={books} remote={db.lookup} recognize={db.recognize} onClose={() => setBulkOpen(false)} coverUrl={bookCover} onSave={saveBulkBook} onReplace={replaceFromModal} />
           <BulkBar count={selectedIds.size} busy={bulkBusy} onSetStatus={(status) => void bulkSetStatus(status)} onClear={() => setSelectedIds(new Set())} />
         </Suspense>
       )}

@@ -19,6 +19,7 @@ gelengitech.com (Cloudflare Worker, wrangler.jsonc)
   4. Başlık/yazar ile çevrimiçi arama ve elle düzenleme her zaman mümkün
 - **3B kitaplık (`src/library3d/`):** three.js ile çizilir ve yalnızca Kitaplık görünümü açılınca indirilir. `layout.ts` kitapları raflara dizer (tür/yazar/durum), `textures.ts` sırtları ve ahşabı canvas ile üretir, `scene.ts` kamera, seçim ve animasyonu yönetir. Hareket yokken kare çizilmez. WebGL yoksa `LibraryView` (düz raf) devreye girer.
 - **Küçük kapaklar:** `/cover?...&size=thumb` ilk istekte Cloudflare Images bağlantısıyla (`IMAGES`) 360 px WebP üretir ve D1 `thumbs` tablosuna yazar; kota dolarsa özgün kapak döner.
+- **Mükerrer kontrolü (`src/lib/duplicates.ts`):** Ad, yazar, yayınevi ve yıl Türkçe harf, noktalama ve "Yayınları/Kitap" gibi ekler gözetilmeden karşılaştırılır. Aynı kurallar formda yazarken ve sunucuda kaydetmeden önce çalışır. Eşleşme varsa iki kayıt yan yana gösterilir; hiçbir kayıt kendiliğinden silinmez.
 - **Gizlilik:** `notes`, `readingNote`, `purchaseDate`, `purchasePlace` yalnızca sahip oturumunda döner.
 - **Giriş koruması:** Aynı IP'den 15 dakikada en fazla 8 deneme (`login_attempts`).
 - **Yetki:** Okuma uçları herkese açık. Yazma uçları `Authorization: Bearer <token>` ister. Token, `ADMIN_PASSWORD` ile giriş yapınca 30 gün geçerli HMAC imzalı olarak verilir.
@@ -81,7 +82,7 @@ Kök: `https://gelengitech.com/bookstore/api`. Tipler `src/types.ts` içinde. CO
 | GET | `/books` | – | Tüm kitaplar (`Book[]`), `ETag` ile; değişmediyse 304 |
 | GET | `/books/:id` | – | Tek kitap |
 | GET | `/books/:id/cover?v=…` | – | Kapak görseli (uzun süreli önbellek); `&size=thumb` küçük hali |
-| POST | `/books` `BookInput` | ✓ | Kitap ekle. `image`: data URL, `coverUrl`: Google Books/Open Library kapağı |
+| POST | `/books` `BookInput` | ✓ | Kitap ekle. `image`: data URL, `coverUrl`: Google Books/Open Library kapağı. `onDuplicate: 'ask'`: aynı/benzer kitap kayıtlıysa eklemez, `409` ile `{error, duplicates}` döner; `'add'`: yine de ekler. Alan yoksa kontrol yapılmaz |
 | PUT | `/books/:id` `Partial<BookInput>` | ✓ | Kısmi güncelleme. `image: null` kapağı kaldırır |
 | PATCH | `/books/status` `{ids, status}` | ✓ | Toplu durum güncelleme |
 | DELETE | `/books/:id` | ✓ | Sil |

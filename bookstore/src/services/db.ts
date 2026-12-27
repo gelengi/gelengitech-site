@@ -1,7 +1,7 @@
 // Veri servisi — Kitaplığım REST API istemcisi (Cloudflare Worker + D1).
 // Mobil uygulama da aynı uç noktaları kullanacak; sözleşme src/types.ts içinde.
 
-import type { ApiError, Book, BookInput, LoginResponse, ReadingStatus } from '../types';
+import type { ApiError, Book, BookInput, DuplicateMatch, LoginResponse, ReadingStatus } from '../types';
 import type { CoverReading, GoogleVolumeInfo } from './bookLookup';
 
 export class ApiRequestError extends Error {
@@ -10,6 +10,16 @@ export class ApiRequestError extends Error {
     message: string,
   ) {
     super(message);
+  }
+}
+
+/** Kitap zaten kayıtlı: arayüz iki kaydı karşılaştırıp kararı sahibine bırakır */
+export class DuplicateBookError extends ApiRequestError {
+  constructor(
+    message: string,
+    public readonly duplicates: DuplicateMatch[],
+  ) {
+    super(409, message);
   }
 }
 
@@ -68,6 +78,7 @@ export function createDbClient(apiBase: string, getToken: () => string): DbClien
       }
     }
     if (!response.ok) {
+      if (response.status === 409 && isApiError(data) && data.duplicates) throw new DuplicateBookError(data.error, data.duplicates);
       const message = isApiError(data) ? data.error : `İstek başarısız (${response.status})`;
       throw new ApiRequestError(response.status, message);
     }
