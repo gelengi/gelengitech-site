@@ -78,3 +78,4 @@ export async function mock() {
     return reply({ error: 'taklit edilmedi: ' + path }, 500);
   };
 }
+export const surum = 2;

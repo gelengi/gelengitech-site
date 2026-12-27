@@ -288,7 +288,7 @@ export function UploadModal({ open, book, existingCoverSrc, genres, library, rem
       onClose={onClose}
       locked={busy}
       size="lg"
-      title={book ? 'Kitabı Düzenle' : 'Yeni Kitap Ekle'}
+      title={book ? 'Kitabı Düzenle' : 'Yeni Kitap Ekle (deneme)'}
       subtitle={book ? book.title : 'Ön kapak fotoğrafını yükleyin; bilgiler kapaktan okunsun'}
       footer={
         <>

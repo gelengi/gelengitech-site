@@ -253,7 +253,7 @@ export function BulkUploadModal({ open, library, remote, recognize, onClose, cov
       onClose={onClose}
       locked={savingAll}
       size="xl"
-      title="Çoklu Kitap Ekle"
+      title="Çoklu Kitap Ekle (deneme)"
       subtitle="Her fotoğraf bir kitabın ön kapağı sayılır; yazılar okunup bilgiler otomatik doldurulur."
       footer={
         <>
