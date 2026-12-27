@@ -25,13 +25,17 @@ export async function scan() {
 
 const READINGS = [
   ['Sevme Biçimleri', 'Claire Adam', 'Kairos Yayınları'],
-  ['Şeytanın Müridi', 'Shan Sa', 'Deneme Yayınları'],
+  ['Şeytanın Müridi', 'Glenn Meade', 'Deneme Yayınları'],
   ['Hiç Olmayan Kitap', 'Deneme Yazar', 'Deneme Yayınları'],
   ['Hiç Olmayan Kitap', 'Deneme Yazar', 'Deneme Yayınları'],
 ];
 
 export async function mock() {
   let books = (await (await realFetch(LIVE)).json()) as Book[];
+  // Kısa liste: ekran denemesi için yeterli
+  const keep = ['Tadilat', 'Sevme Biçimleri', 'Şeytanın Müridi'];
+  books = books.filter((b) => keep.includes(b.title));
+  localStorage.setItem('kitapligim.viewMode.v2', '"grid"');
   books = books.map((b) => ({
     ...b,
     imageUrl: b.imageUrl ? `https://gelengitech.com${b.imageUrl}` : '',
