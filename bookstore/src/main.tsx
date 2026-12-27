@@ -9,7 +9,7 @@ import { mock, scan } from './deneme';
 const root = document.getElementById('root');
 if (!root) throw new Error('#root bulunamadı');
 
-const start = () => createRoot(root).render(
+const start = () => createRoot(root, { onUncaughtError: (error, info) => { const pre = document.createElement('pre'); pre.textContent = 'HATA ' + String(error) + (error instanceof Error ? error.stack : '') + (info.componentStack ?? ''); document.body.append(pre); } }).render(
   <StrictMode>
     <LazyMotion features={domAnimation} strict>
       <MotionConfig reducedMotion="user">
