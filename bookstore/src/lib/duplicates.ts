@@ -93,9 +93,9 @@ type TitleMatch = 'exact' | 'subtitle' | 'typo' | null;
 
 function matchTitle(a: TitleKey, b: TitleKey): TitleMatch {
   if (a.full === b.full) return 'exact';
+  if (a.volumes !== b.volumes) return null;
   const oneHasSubtitle = (a.main === a.full) !== (b.main === b.full);
   if (oneHasSubtitle && a.main === b.main) return 'subtitle';
-  if (a.volumes !== b.volumes) return null;
   const shorter = Math.min(a.full.length, b.full.length);
   if (shorter >= 8 && editDistance(a.full, b.full) <= (shorter >= 14 ? 2 : 1)) return 'typo';
   return null;
